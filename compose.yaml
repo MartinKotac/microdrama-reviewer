@@ -1,0 +1,30 @@
+# Runs next to other apps on one server. Caddy (owned by another stack) routes
+# foxelli.spoj.app here over the shared `web` network; see deploy/foxelli.caddy.
+services:
+  app:
+    image: ${APP_IMAGE:-microdrama-reviewer:local}
+    build: .
+    container_name: foxelli-app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - reviews:/data
+    networks: [web]
+    # A runaway ffmpeg must never starve the other apps on the server.
+    mem_limit: 2500m
+    cpus: 2
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  reviews:
+
+networks:
+  web:
+    external: true

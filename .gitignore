@@ -1,0 +1,26 @@
+# dependencies and builds
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# video files and pipeline output stay local (size and rights)
+examples/**/*.mp4
+examples/**/*.mov
+examples/**/*.webm
+data/
+runs/
+
+# the brief is not ours to publish
+AI_Episode_Reviewer_Test_Task.pdf
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

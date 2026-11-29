@@ -1,0 +1,9 @@
+foxelli.spoj.app {
+	request_body {
+		max_size 520MB
+	}
+	reverse_proxy foxelli-app:3000 {
+		lb_try_duration 30s
+		lb_try_interval 250ms
+	}
+}
