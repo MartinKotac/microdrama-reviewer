@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** The categories from the brief. "other" keeps notes the strategist would write that fit none of them. */
 export const CATEGORIES = [
   "character_consistency",
   "continuity",
@@ -24,20 +23,16 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 export const Severity = z.enum(["critical", "minor"]);
 export type Severity = z.infer<typeof Severity>;
 
-/** A note in the final review: what the user sees next to the video. */
 export interface Issue {
   id: string;
-  /** Seconds from the start of the episode. */
   time: number;
   category: Category;
   severity: Severity;
   description: string;
   confidence: number;
-  /** Which stage first raised it, for the write-up and debugging. */
   source: string;
 }
 
-/** A possible issue raised by a scan, before verification. */
 export interface Candidate {
   id: string;
   time: number;
@@ -46,13 +41,11 @@ export interface Candidate {
   description: string;
   confidence: number;
   source: string;
-  /** Shot the candidate belongs to (index into shots). */
   shot: number;
   /** Optional region on the frame at `time`, 0-1000 normalized [ymin, xmin, ymax, xmax]. */
   box?: [number, number, number, number] | null;
-  /** Second shot, for issues that span a cut or compare two appearances. */
   otherShot?: number | null;
-  /** Extra images for the verifier, with a caption each (e.g. the two crops being compared). */
+  before?: number | null;
   evidence?: { caption: string; file: string }[];
 }
 
@@ -79,6 +72,7 @@ export const STAGES = [
   { key: "continuity", label: "Checking continuity at each cut" },
   { key: "defects", label: "Scanning every shot for defects" },
   { key: "audio", label: "Measuring the audio" },
+  { key: "story", label: "Judging the story and pacing" },
   { key: "verify", label: "Verifying every finding" },
   { key: "merge", label: "Merging duplicates" },
 ] as const;
@@ -92,9 +86,7 @@ export interface ReviewStatus {
   createdAt: string;
   state: "queued" | "running" | "done" | "failed";
   stages: Record<StageKey, StageState>;
-  /** Plain-language reason when a stage or the review failed. */
   messages: string[];
-  /** Set when the review stopped because the OpenRouter credit ran out. */
   outOfCredit?: boolean;
 }
 
@@ -105,7 +97,6 @@ export interface ReviewResult {
   issues: Issue[];
   costUsd: number;
   durationMs: number;
-  /** Stages that failed or were skipped; the review is still usable without them. */
   incomplete: string[];
   models: Record<string, string>;
 }

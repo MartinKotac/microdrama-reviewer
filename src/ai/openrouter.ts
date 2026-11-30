@@ -23,7 +23,6 @@ export const wav = (data: Buffer): ContentPart => ({
   input_audio: { data: data.toString("base64"), format: "wav" },
 });
 
-/** The key ran out of credit. Retrying cannot help, so the review stops and says so. */
 export class OutOfCreditError extends Error {
   constructor(detail: string) {
     super(`OpenRouter credit exhausted: top up at openrouter.ai/settings/credits (${detail})`);
@@ -47,7 +46,6 @@ function apiKey(): string {
 
 export interface StructuredCall<T extends z.ZodType> {
   model: string;
-  /** Label for cost accounting, e.g. "defects". */
   stage: string;
   system: string;
   content: ContentPart[];
@@ -58,11 +56,6 @@ export interface StructuredCall<T extends z.ZodType> {
   maxTokens?: number;
 }
 
-/**
- * One chat completion that must come back as JSON matching `schema`. The schema is sent as a
- * strict json_schema and only routed to providers that enforce it; the reply is still validated
- * with zod, and a reply that does not parse is retried once.
- */
 export async function callStructured<T extends z.ZodType>(call: StructuredCall<T>): Promise<z.infer<T>> {
   const body: Record<string, unknown> = {
     model: call.model,
@@ -170,7 +163,6 @@ export function strictJsonSchema(schema: z.ZodType): Record<string, unknown> {
   return json;
 }
 
-/** Remaining credit in USD, or null when OpenRouter does not say (e.g. no key set). */
 export async function remainingCredit(): Promise<number | null> {
   const key = process.env.FOXELLI_OPENROUTER_API_KEY;
   if (!key) return null;

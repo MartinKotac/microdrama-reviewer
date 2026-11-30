@@ -7,7 +7,6 @@ interface RunResult {
   stderr: string;
 }
 
-/** Runs ffmpeg or ffprobe and fails with the tail of stderr, which is where ffmpeg explains itself. */
 export function run(bin: "ffmpeg" | "ffprobe", args: string[], timeoutMs = 300_000): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, bin === "ffmpeg" ? ["-hide_banner", "-nostdin", "-y", ...args] : args, {
@@ -64,7 +63,6 @@ export async function probe(file: string): Promise<VideoInfo> {
   };
 }
 
-/** Short side scaled to `short`, long side even. Works for vertical and horizontal video. */
 const scaleShort = (short: number) =>
   `scale='if(gt(iw,ih),-2,min(${short},iw))':'if(gt(iw,ih),min(${short},ih),-2)'`;
 
@@ -84,7 +82,6 @@ export async function makeProxy(src: string, dst: string, hasAudio: boolean) {
   ]);
 }
 
-/** A small copy for the whole-episode model call: it samples about one frame a second anyway. */
 export async function makeWatchCopy(proxy: string, dst: string, hasAudio: boolean) {
   await run("ffmpeg", [
     "-i", proxy,
@@ -96,7 +93,6 @@ export async function makeWatchCopy(proxy: string, dst: string, hasAudio: boolea
   ]);
 }
 
-/** Scene-change score for every frame (0 = identical to the previous frame, 1 = completely different). */
 export async function sceneScores(proxy: string): Promise<{ time: number; score: number }[]> {
   const { stdout } = await run("ffmpeg", [
     "-i", proxy, "-an",
@@ -114,7 +110,6 @@ export async function sceneScores(proxy: string): Promise<{ time: number; score:
   return scores;
 }
 
-/** One frame at `time`, long side at most `maxSide`. */
 export async function extractFrame(src: string, time: number, dst: string, maxSide = 1280) {
   await rm(dst, { force: true });
   await run("ffmpeg", [
@@ -132,11 +127,6 @@ export async function extractFrame(src: string, time: number, dst: string, maxSi
   }
 }
 
-/**
- * Up to 12 frames from [start, end) tiled into one image, read left to right, top to bottom.
- * Morphing, flicker and hands that change shape happen *during* a shot; a single frame misses them.
- * Returns the time of every cell.
- */
 export async function frameGrid(src: string, start: number, end: number, dst: string): Promise<number[]> {
   const duration = Math.max(0.2, end - start);
   const count = Math.max(2, Math.min(12, Math.round(duration * 4)));
@@ -154,7 +144,6 @@ export async function frameGrid(src: string, start: number, end: number, dst: st
   return times;
 }
 
-/** Crops a region (0-1000 normalized [ymin, xmin, ymax, xmax]) out of an image, with some margin. */
 export async function cropRegion(
   image: string,
   box: [number, number, number, number],
@@ -185,7 +174,6 @@ export async function imageSize(image: string): Promise<{ width: number; height:
   return { width: stream.width, height: stream.height };
 }
 
-/** A short re-encoded clip (with sound) for verifying lip-sync and voice candidates. */
 export async function extractClip(src: string, start: number, duration: number, dst: string) {
   await run("ffmpeg", [
     "-ss", Math.max(0, start).toFixed(3), "-t", duration.toFixed(3), "-i", src,
@@ -196,7 +184,6 @@ export async function extractClip(src: string, start: number, duration: number, 
   ]);
 }
 
-/** Mono 16 kHz WAV, optionally a window of the episode. */
 export async function extractWav(src: string, dst: string, window?: { start: number; duration: number }) {
   await run("ffmpeg", [
     ...(window ? ["-ss", Math.max(0, window.start).toFixed(3), "-t", window.duration.toFixed(3)] : []),
@@ -206,7 +193,6 @@ export async function extractWav(src: string, dst: string, window?: { start: num
   ]);
 }
 
-/** Momentary loudness (LUFS, 400 ms window) every 100 ms. */
 export async function loudness(src: string): Promise<{ time: number; lufs: number }[]> {
   const { stdout } = await run("ffmpeg", [
     "-i", src, "-vn",
@@ -224,7 +210,6 @@ export async function loudness(src: string): Promise<{ time: number; lufs: numbe
   return points;
 }
 
-/** Stretches quieter than `noiseDb` lasting at least `minSeconds`. */
 export async function silences(src: string, noiseDb = -45, minSeconds = 0.6): Promise<{ start: number; end: number }[]> {
   const { stderr } = await run("ffmpeg", ["-i", src, "-vn", "-af", `silencedetect=n=${noiseDb}dB:d=${minSeconds}`, "-f", "null", "-"]);
   const result: { start: number; end: number }[] = [];

@@ -1,8 +1,3 @@
-/**
- * Reviews one video file from the command line and prints the notes.
- *
- *   npm run review -- path/to/episode.mp4 [--baseline] [--no-cache]
- */
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { formatTime } from "@/domain/review";
@@ -15,7 +10,8 @@ if (!file) {
   process.exit(1);
 }
 const mode = args.includes("--baseline") ? "baseline" : "pipeline";
-const workDir = path.resolve("runs", "single", path.basename(file, path.extname(file)), mode);
+const name = `${path.basename(path.dirname(path.resolve(file)))}-${path.basename(file, path.extname(file))}`;
+const workDir = path.resolve("runs", "single", name, mode);
 await mkdir(workDir, { recursive: true });
 
 const started = Date.now();
@@ -32,6 +28,11 @@ const output = await runReview({
 console.log(`\n${output.shots.length} shots, ${output.issues.length} notes, $${output.usage.totalUsd.toFixed(3)}, ${((Date.now() - started) / 1000).toFixed(0)} s\n`);
 for (const issue of output.issues) {
   console.log(`${formatTime(issue.time).padStart(6)}  ${issue.severity.padEnd(8)} ${issue.category.padEnd(22)} ${issue.description}  (${issue.confidence.toFixed(2)}, ${issue.source})`);
+}
+if (output.cast.length) console.log(`\nCast:\n${output.cast.map((line) => `  ${line}`).join("\n")}`);
+console.log("\nCandidates:");
+for (const { candidate: c, verdict: v } of output.trace) {
+  console.log(`  ${formatTime(c.time).padStart(6)} ${(v ? `${v.verdict} ${v.confidence.toFixed(2)} ${v.model?.split("/")[1] ?? ""}` : "unverified").padEnd(34)} ${c.source.padEnd(22)} ${c.description}${v ? ` — ${v.reasoning}` : ""}`);
 }
 if (output.incomplete.length) console.log(`\nIncomplete: ${output.incomplete.join("; ")}`);
 console.log("\nCost by stage:");

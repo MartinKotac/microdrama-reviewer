@@ -14,7 +14,6 @@ const Listening = z.object({
   confidence: z.number(),
 });
 
-/** A listening model hears the few seconds around a measured anomaly and judges it. */
 export async function judgeAudioFinding(clip: string, clipStart: number, finding: AudioFinding, usage: Usage) {
   return callStructured({
     model: MODELS.watch,

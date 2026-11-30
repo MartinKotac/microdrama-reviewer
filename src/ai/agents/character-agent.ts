@@ -23,7 +23,6 @@ const Census = z.object({
 });
 export type CensusPerson = z.infer<typeof Census>["people"][number];
 
-/** Who is in the shot, with boxes so we can crop them. Gemini is reliable at boxes. */
 export async function shotCensus(frame: Frame, usage: Usage): Promise<CensusPerson[]> {
   const result = await callStructured({
     model: MODELS.census,
@@ -57,16 +56,25 @@ const Registry = z.object({
       appearances: z.array(z.string()).describe("Appearance ids that show this character"),
     }),
   ),
+  possiblySame: z
+    .array(
+      z.object({
+        a: z.string().describe("Name of one character, exactly as above"),
+        b: z.string().describe("Name of the other character, exactly as above"),
+        reason: z.string().describe("What suggests they are one person in the story (same role, costume, partner, scene)"),
+      }),
+    )
+    .describe("Pairs you put apart that might be one character drawn inconsistently"),
 });
 
-/** Groups appearances into characters by looking at all the crops together. */
 export async function groupCharacters(appearances: Appearance[], usage: Usage) {
   const content: ContentPart[] = [];
   for (const a of appearances) {
     content.push(text(`${a.id} (shot ${a.shot + 1}, ${fmt(a.time)}): ${a.description}`), jpeg(await readFile(a.personCrop)));
   }
   content.push(
-    text(`These crops come from one episode of a drama. Group them into characters: which crops show the same character in the story? Group by role, not by exact look; the same character may look slightly different between shots because the shots were generated separately, and those are exactly the differences we are looking for later. Use clothing, setting, hair and face together. Every id goes into exactly one character.`),
+    text(`These crops come from one episode of a drama. Group them into characters: which crops show the same character in the story? Group by role, not by exact look; the same character may look slightly different between shots because the shots were generated separately, and those are exactly the differences we are looking for later. Use clothing, setting, hair and face together. Every id goes into exactly one character.
+Then list as possiblySame every pair of characters you kept apart that could be one person in the story drawn inconsistently: the same role (the bride, the groom), the same costume, the same partner or place, but a different face, hair colour or build. Leave it empty when every character is clearly a different person.`),
   );
   const result = await callStructured({
     model: MODELS.census,
@@ -78,10 +86,21 @@ export async function groupCharacters(appearances: Appearance[], usage: Usage) {
     system: "You keep track of the cast in film footage.",
     content,
   });
-  return result.characters;
+  return result;
 }
 
 const Comparison = z.object({
+  looks: z
+    .array(
+      z.object({
+        appearance: z.string(),
+        hairColour: z.string().describe("As seen, e.g. 'platinum blonde', 'dark brown'"),
+        hairStyle: z.string(),
+        face: z.string().describe("Face shape, eyes, nose, skin"),
+        outfitAndAccessories: z.string(),
+      }),
+    )
+    .describe("What you see in each appearance, one entry per id, before comparing"),
   establishedLook: z.string().describe("The character's usual face, hair, outfit and age across most appearances"),
   issues: z.array(
     z.object({
@@ -96,11 +115,7 @@ const Comparison = z.object({
 });
 export type ConsistencyIssue = z.infer<typeof Comparison>["issues"][number];
 
-/**
- * One character, every appearance in time order, faces and full figures side by side. This is the
- * comparison a vision model is good at; remembering a face across a two-minute video is not.
- */
-export async function compareAppearances(name: string, appearances: Appearance[], usage: Usage) {
+export async function compareAppearances(name: string, appearances: Appearance[], usage: Usage, doubt?: string) {
   const content: ContentPart[] = [text(`Character: ${name}. Appearances in story order:`)];
   for (const a of appearances) {
     content.push(text(`${a.id} — shot ${a.shot + 1}, ${fmt(a.time)}:`));
@@ -108,7 +123,7 @@ export async function compareAppearances(name: string, appearances: Appearance[]
     content.push(jpeg(await readFile(a.personCrop)));
   }
   content.push(
-    text(`These are all the same character. Establish their usual look, then find every appearance where it breaks: a different face (bone structure, eyes, nose, skin), hair colour, length or style, clothing or accessories, makeup, or apparent age.
+    text(`${doubt ? `These appearances were first sorted into two characters, but they may be one person in the story drawn inconsistently (${doubt}). Decide from the story context (role, costume, partner, scene) whether they are one character. If they are clearly two different people, report nothing. If they are one character, treat them as below.\n` : ""}These are all the same character. First describe each appearance on its own in \`looks\`. Then establish their usual look and compare the entries: find every appearance where it breaks: a different face (bone structure, eyes, nose, skin), hair colour, length or style, clothing or accessories, makeup, or apparent age.
 Ignore what lighting, camera angle, expression or motion blur explain. A full costume change between clearly different scenes (another day, another place) may be intended: report it only with low confidence.
 Report each break once, at the first appearance where it shows, comparing it to the appearance that shows the usual look.`),
   );

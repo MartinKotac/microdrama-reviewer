@@ -7,7 +7,7 @@ import type { Shot } from "@/domain/review";
 
 export interface Note {
   id: string;
-  time: number;
+  time: number | null;
   category: string;
   description: string;
 }
@@ -30,14 +30,8 @@ const Judgement = z.object({
 });
 export type Judgement = z.infer<typeof Judgement>;
 
-/**
- * Evaluation only. Decides which of our notes describe the same problem as a strategist's note.
- * A match needs the same problem at the same moment: within 2 seconds, or in the same shot.
- * Our notes that match nothing are labelled as a real issue the strategist did not list, or a
- * false positive. Labels for unmatched notes are the judge's opinion; check them by hand.
- */
 export async function judgeReview(strategist: Note[], review: Note[], shots: Shot[], usage: Usage): Promise<Judgement> {
-  const list = (notes: Note[]) => notes.map((n) => `- ${n.id} at ${fmt(n.time)} (shot ${shotIndex(shots, n.time) + 1}) [${n.category}]: ${n.description}`).join("\n");
+  const list = (notes: Note[]) => notes.map((n) => `- ${n.id} ${n.time == null ? "on the whole episode" : `at ${fmt(n.time)} (shot ${shotIndex(shots, n.time) + 1})`} [${n.category}]: ${n.description}`).join("\n");
   return callStructured({
     model: MODELS.judge,
     stage: "judge",
@@ -53,7 +47,7 @@ ${list(strategist)}
 The automated review's notes on the same episode:
 ${list(review)}
 
-1. For every strategist note, find the review note that describes the same problem (same character/object/defect, same kind of fault) at the same moment: within 2 seconds, or in the same shot. Wording and category may differ. A vaguer review note still matches if it clearly points at the same problem. One review note may match several strategist notes if it genuinely covers all of them. Leave a strategist note unmatched if nothing covers it.
+1. For every strategist note, find the review note that describes the same problem (same character/object/defect, same kind of fault) at the same moment: within 2 seconds, or in the same shot. Wording and category may differ. A vaguer review note still matches if it clearly points at the same problem. One review note may match several strategist notes if it genuinely covers all of them. A strategist note on the whole episode matches a review note anywhere that raises the same problem. Leave a strategist note unmatched if nothing covers it.
 2. For every review note that matches no strategist note, label it valid_extra (a real, actionable issue the strategist did not write down) or false_positive (wrong, vague, or not worth acting on). Be strict: a generic or speculative note is a false positive.`),
     ],
   });

@@ -31,9 +31,7 @@ export function ReviewView({ id }: { id: string }) {
         if (stop) return;
         setData(body);
         if (body.status.state === "done" || body.status.state === "failed") return;
-      } catch {
-        // network hiccup: try again
-      }
+      } catch {}
       if (!stop) timer = setTimeout(poll, 1500);
     };
     void poll();

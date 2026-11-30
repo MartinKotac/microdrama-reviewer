@@ -1,11 +1,8 @@
 import type { Shot } from "@/domain/review";
 
 export interface ShotOptions {
-  /** Scene score that always counts as a cut. */
   threshold: number;
-  /** A weaker peak counts when it stands out this many times above its neighbourhood. */
   relative: number;
-  /** Shots shorter than this are merged into the previous one (flashes, not cuts). */
   minShot: number;
 }
 
@@ -53,7 +50,6 @@ export function shotAt(shots: Shot[], time: number): Shot {
   return shots.find((s) => time >= s.start && time < s.end) ?? shots[shots.length - 1];
 }
 
-/** Long shots are scanned in windows so a 12-frame grid still samples densely. */
 export function windows(shot: Shot, maxLength = 5): { start: number; end: number }[] {
   const length = shot.end - shot.start;
   const count = Math.max(1, Math.ceil(length / maxLength));

@@ -12,7 +12,6 @@ export interface StageUsage {
   models: string[];
 }
 
-/** Cost and tokens per stage, read from OpenRouter's `usage` on every reply. */
 export class Usage {
   readonly stages = new Map<string, StageUsage>();
 
@@ -26,7 +25,6 @@ export class Usage {
     this.stages.set(stage, entry);
   }
 
-  /** Adds the cost of a stage that came from the cache, so cached runs still report what a fresh run costs. */
   merge(stage: string, other: StageUsage) {
     const entry = this.stages.get(stage) ?? { calls: 0, promptTokens: 0, completionTokens: 0, costUsd: 0, models: [] };
     entry.calls += other.calls;

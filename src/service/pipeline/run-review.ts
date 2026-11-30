@@ -9,6 +9,7 @@ import { scanShotForDefects } from "@/ai/agents/defect-agent";
 import { groupDuplicates } from "@/ai/agents/merge-agent";
 import { clamp01, normalizeBox, type ModelCandidate } from "@/ai/agents/shared";
 import { verifyWithClip, verifyWithImages, type EvidenceImage, type Verdict } from "@/ai/agents/verify-agent";
+import { judgeStory } from "@/ai/agents/story-agent";
 import { watchEpisode, type WatchResult } from "@/ai/agents/watch-agent";
 import { MODELS } from "@/ai/models";
 import { OutOfCreditError } from "@/ai/openrouter";
@@ -17,6 +18,7 @@ import type { Candidate, Issue, Shot, StageKey, StageState, VideoInfo } from "@/
 import { cropRegion, extractClip, extractWav, imageSize, makeProxy, makeWatchCopy, probe, sceneScores } from "@/media/ffmpeg";
 import { numberOr } from "@/service/config";
 import { measureAudio } from "@/service/pipeline/audio";
+import { describePacing, measurePacing } from "@/service/pipeline/pacing";
 import { cached } from "@/service/pipeline/cache";
 import { checkCharacters } from "@/service/pipeline/characters";
 import { extractEvidence, frameAt, type ShotEvidence } from "@/service/pipeline/evidence";
@@ -24,13 +26,11 @@ import { mapSettled } from "@/service/pipeline/limit";
 import { detectShots, shotAt, DEFAULT_SHOT_OPTIONS } from "@/service/pipeline/shots";
 
 export const THRESHOLDS = {
-  /** Candidates below this never reach the (expensive) verifier. */
   preVerify: numberOr(process.env.PRE_VERIFY_MIN, 0.3),
-  /** A verified note needs at least this verifier confidence. */
   keep: numberOr(process.env.KEEP_MIN, 0.6),
-  /** Story notes are not verified; they need this much confidence from the watch stage. */
-  story: numberOr(process.env.STORY_MIN, 0.6),
-  maxStoryNotes: 3,
+  sure: numberOr(process.env.VERIFY_SURE, 0.8),
+  story: numberOr(process.env.STORY_MIN, 0.7),
+  maxStoryNotes: 4,
   maxNotes: numberOr(process.env.MAX_NOTES, 40),
 };
 
@@ -39,7 +39,6 @@ const VISUAL = new Set(["character_consistency", "continuity", "visual_defect", 
 export interface RunOptions {
   original: string;
   workDir: string;
-  /** Reuse model results from earlier runs on the same file (evaluation). */
   cache: boolean;
   mode?: "pipeline" | "baseline";
   onStage?: (stage: StageKey, state: StageState, message?: string) => void;
@@ -52,8 +51,8 @@ export interface RunOutput {
   usage: Usage;
   incomplete: string[];
   proxy: string;
-  /** Every candidate with its verdict, for the evaluation report. */
   trace: { candidate: Candidate; verdict: Verdict | null }[];
+  cast: string[];
 }
 
 export async function runReview(options: RunOptions): Promise<RunOutput> {
@@ -65,13 +64,11 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
   const frames = path.join(workDir, "frames");
   await mkdir(frames, { recursive: true });
 
-  // 1. Prepare: one constant-frame-rate copy for every stage and the player, one small copy for the model.
   set("prepare", "running");
   const video = await probe(original);
   const fileKey = await sha1(original);
   const proxy = path.join(workDir, "proxy.mp4");
   const watchCopy = path.join(workDir, "watch.mp4");
-  // Reuse earlier copies only if they were made from this exact file.
   const source = path.join(workDir, "source.sha1");
   const reusable = options.cache && (await readText(source)) === fileKey && (await exists(proxy)) && (await exists(watchCopy));
   if (!reusable) {
@@ -81,7 +78,6 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
   }
   set("prepare", "done");
 
-  // 2. Shots.
   set("shots", "running");
   const shots = detectShots(await sceneScores(proxy), video.duration, DEFAULT_SHOT_OPTIONS);
   set("shots", "done", `${shots.length} shots`);
@@ -94,15 +90,13 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
     const issues = found
       .map((c, i): Issue => ({ id: `n${i + 1}`, time: clampTime(c.time, video.duration), category: c.category, severity: c.severity, description: c.description, confidence: clamp01(c.confidence), source: "baseline" }))
       .sort((a, b) => a.time - b.time);
-    return { video, shots, issues, usage, incomplete, proxy, trace: [] };
+    return { video, shots, issues, usage, incomplete, proxy, trace: [], cast: [] };
   }
 
-  // 3. Evidence.
   set("evidence", "running");
   const evidence = await extractEvidence(original, proxy, shots, frames);
   set("evidence", "done");
 
-  // 4. The scans run in parallel. A failed scan leaves the review incomplete, not failed.
   const stage = async <T>(key: StageKey, fallback: T, fn: () => Promise<T>): Promise<T> => {
     set(key, "running");
     try {
@@ -136,16 +130,18 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
     incomplete.push(`${key}: ${errors.length} of ${total} calls failed`);
   };
 
+  let cast: string[] = [];
+  const watching = stage<WatchResult | null>("watch", null, () =>
+    cached(cacheDir, "watch", [shotKey, MODELS.watch], usage, (u) => watchEpisode(watchCopy, shots, u)),
+  );
   const scans = await Promise.allSettled([
-    stage<WatchResult | null>("watch", null, () =>
-      cached(cacheDir, "watch", [shotKey, MODELS.watch], usage, (u) => watchEpisode(watchCopy, shots, u)),
-    ),
+    watching,
     stage<Candidate[]>("characters", [], async () => {
       const result = await cached(cacheDir, "characters", [shotKey, MODELS.census, MODELS.scan], usage, (u) =>
         checkCharacters(evidence, path.join(frames, "people"), u, signal),
       );
-      // checkCharacters throws when a whole phase failed; partial failures come back as messages.
       for (const message of result.errors) incomplete.push(`characters: ${message}`);
+      cast = result.cast ?? [];
       return result.candidates;
     }),
     stage<Candidate[]>("continuity", [], async () => {
@@ -182,6 +178,18 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
       noteErrors("audio", errors, findings.length);
       return results.filter((r): r is Issue => r !== null);
     }),
+    stage<Issue[]>("story", [], async () => {
+      const watched = await watching;
+      if (!watched) throw new Error("needs the watch stage");
+      const measured = describePacing(measurePacing(watched.transcript, shots, video.duration), video.duration);
+      const result = await cached(cacheDir, "story", [shotKey, MODELS.story, measured], usage, (u) => judgeStory(watchCopy, watched.summary, watched.transcript, measured, u));
+      const missing = result.subtitles ? [] : result.issues.filter((i) => i.aspect === "subtitles").slice(0, 1);
+      return [...missing, ...result.issues.filter((i) => i.aspect !== "subtitles")]
+        .filter((i) => i.confidence >= THRESHOLDS.story)
+        .sort((a, b) => b.confidence - a.confidence)
+        .slice(0, THRESHOLDS.maxStoryNotes)
+        .map((i): Issue => ({ id: "", time: clampTime(i.time, video.duration), category: i.aspect === "subtitles" ? "other" : "story", severity: i.severity, description: i.description, confidence: clamp01(i.confidence), source: `story:${i.aspect}` }));
+    }),
   ]);
   // Wait for every stage to settle before failing, so nothing still runs when the review is released.
   const scanFailure = scans.find((s): s is PromiseRejectedResult => s.status === "rejected");
@@ -192,20 +200,24 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
   const continuity = settledValue(scans[2]);
   const defects = settledValue(scans[3]);
   const audio = settledValue(scans[4]);
+  const story = settledValue(scans[5]);
 
   if (["watch", "characters", "continuity", "defects"].every((k) => incomplete.includes(k))) {
     throw new Error("Every visual check failed; see the stage errors above.");
   }
 
-  // 5. Verify.
   // Clamp before looking up the shot: an out-of-range time would otherwise land in the last shot.
-  const watchCandidates = (watch?.issues ?? []).map((c) =>
-    toCandidate(c, "watch", shotAt(shots, clampTime(c.time, video.duration)).index, null, video.duration),
-  );
+  const watchCandidates = (watch?.issues ?? []).map((c) => {
+    const before = c.before != null && Number.isFinite(c.before) ? clampTime(c.before, video.duration) : null;
+    const beforeShot = before != null ? shotAt(shots, before).index : null;
+    return {
+      ...toCandidate(c, "watch", shotAt(shots, clampTime(c.time, video.duration)).index, beforeShot, video.duration),
+      before,
+    };
+  });
   const all = [...characters, ...continuity, ...defects, ...watchCandidates]
     .filter((c) => c.confidence >= THRESHOLDS.preVerify)
     .map((c, i) => ({ ...c, id: `c${i + 1}` }));
-  const storyCandidates = all.filter((c) => c.category === "story");
   const soundCandidates = all.filter((c) => c.category === "audio");
   const visualCandidates = all.filter((c) => VISUAL.has(c.category));
 
@@ -219,14 +231,21 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
       if (group.kind === "clip") {
         const clip = path.join(frames, `clip-${index}.mp4`);
         await extractClip(proxy, group.start, group.duration, clip);
-        return cached(cacheDir, "verify-clip", [fileKey, MODELS.verify, group.start, group.candidates.map(key)], usage, (u) =>
+        return cached(cacheDir, "verify-clip", [fileKey, MODELS.verifyStrong, group.start, group.candidates.map(key)], usage, (u) =>
           verifyWithClip(group.candidates, clip, group.start, u),
         );
       }
       const images = await group.images();
-      return cached(cacheDir, "verify", [shotKey, MODELS.verify, group.candidates.map(key)], usage, (u) =>
+      const first = await cached(cacheDir, "verify", [shotKey, MODELS.verify, group.candidates.map(key)], usage, (u) =>
         verifyWithImages(group.candidates, images, group.context, u),
       );
+      const settled = new Map(first.filter((v) => v.confidence >= THRESHOLDS.sure).map((v) => [v.id, v]));
+      const unsure = group.candidates.filter((c) => !settled.has(c.id));
+      if (!unsure.length) return first;
+      const second = await cached(cacheDir, "verify-strong", [shotKey, MODELS.verifyStrong, unsure.map(key)], usage, (u) =>
+        verifyWithImages(unsure, images, group.context, u, MODELS.verifyStrong),
+      );
+      return [...settled.values(), ...second];
     }, fatal, signal);
     noteErrors("verify", errors, groups.length);
     for (const list of results) for (const v of list ?? []) map.set(v.id, v);
@@ -246,16 +265,9 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
     const time = Number.isFinite(verdict.time) && shot && verdict.time >= shot.start - 0.5 && verdict.time <= shot.end + 0.5 ? verdict.time : candidate.time;
     kept.push({ id: candidate.id, time: clampTime(time, video.duration), category: candidate.category, severity: verdict.severity, description: verdict.description, confidence: clamp01(verdict.confidence), source: candidate.source });
   }
-  kept.push(
-    ...storyCandidates
-      .filter((c) => c.confidence >= THRESHOLDS.story)
-      .sort((a, b) => b.confidence - a.confidence)
-      .slice(0, THRESHOLDS.maxStoryNotes)
-      .map((c): Issue => ({ id: c.id, time: c.time, category: c.category, severity: c.severity, description: c.description, confidence: c.confidence, source: c.source })),
-  );
+  kept.push(...story.map((s, i) => ({ ...s, id: `s${i + 1}` })));
   kept.push(...audio.map((a, i) => ({ ...a, id: `a${i + 1}` })));
 
-  // 6. Merge duplicates and order.
   const merged = await stage<Issue[]>("merge", kept, async () => {
     if (kept.length < 2) return kept;
     const groups = await cached(cacheDir, "merge", [MODELS.merge, kept.map((k) => [k.id, k.time, k.description])], usage, (u) => groupDuplicates(kept, u));
@@ -268,7 +280,7 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
     .sort((a, b) => a.time - b.time)
     .map((issue, i) => ({ ...issue, id: `n${i + 1}` }));
 
-  return { video, shots, issues, usage, incomplete, proxy, trace };
+  return { video, shots, issues, usage, incomplete, proxy, trace, cast };
 }
 
 function toCandidate(c: ModelCandidate, source: string, shot: number, otherShot: number | null, duration: number): Candidate {
@@ -292,10 +304,6 @@ type VerifyGroup =
   | { kind: "images"; candidates: Candidate[]; context: string; images: () => Promise<EvidenceImage[]> }
   | { kind: "clip"; candidates: Candidate[]; start: number; duration: number };
 
-/**
- * Visual candidates are verified per shot with that shot's evidence, plus a zoomed crop of each
- * candidate's region; character candidates bring the two crops being compared.
- */
 function visualGroups(candidates: Candidate[], evidence: ShotEvidence[], original: string, framesDir: string): VerifyGroup[] {
   const groups: VerifyGroup[] = [];
   const byShot = new Map<number, Candidate[]>();
@@ -336,6 +344,10 @@ function visualGroups(candidates: Candidate[], evidence: ShotEvidence[], origina
           for (const frame of ev.keyframes) images.push({ caption: `Frame at ${frame.time.toFixed(2)}s:`, file: frame.file });
           for (const grid of ev.grids) images.push({ caption: `Frame grid (left to right, top to bottom) at ${grid.times.map((t) => t.toFixed(2)).join(", ")}s:`, file: grid.file });
           for (const c of chunk) {
+            if (c.before != null) {
+              const earlier = await frameAt(original, c.before, framesDir);
+              images.push({ caption: `Frame at ${earlier.time.toFixed(2)}s: the EARLIER moment candidate ${c.id} compares against:`, file: earlier.file });
+            }
             const nearest = ev.keyframes.reduce((a, b) => (Math.abs(b.time - c.time) < Math.abs(a.time - c.time) ? b : a));
             const frame = Math.abs(nearest.time - c.time) <= 0.3 ? nearest : await frameAt(original, c.time, framesDir);
             if (frame !== nearest) images.push({ caption: `Frame at ${frame.time.toFixed(2)}s (candidate ${c.id}):`, file: frame.file });
@@ -353,7 +365,6 @@ function visualGroups(candidates: Candidate[], evidence: ShotEvidence[], origina
   return groups;
 }
 
-/** Sound candidates near each other share one clip. */
 function clipGroups(candidates: Candidate[]): VerifyGroup[] {
   const sorted = [...candidates].sort((a, b) => a.time - b.time);
   const groups: VerifyGroup[] = [];

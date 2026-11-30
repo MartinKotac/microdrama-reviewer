@@ -12,10 +12,6 @@ const CutResult = z.object({
   issues: z.array(CandidateSchema),
 });
 
-/**
- * The last frame before a cut next to the first frame after it. Side by side is where a model can
- * actually compare; asked about a whole video, it does not remember what the lamp looked like.
- */
 export async function checkCut(before: ShotEvidence, after: ShotEvidence, usage: Usage): Promise<ModelCandidate[]> {
   const last = before.keyframes[before.keyframes.length - 1];
   const first = after.keyframes[0];

@@ -42,7 +42,6 @@ const queue: QueueState = ((globalThis as Record<string, unknown>).__reviewQueue
   lastCleanup: 0,
 }) as QueueState;
 
-/** Streams the upload to disk (never into memory), checks it is a usable video, and queues it. */
 export async function acceptUpload(body: ReadableStream<Uint8Array>, fileName: string): Promise<string> {
   const ext = path.extname(fileName).toLowerCase();
   if (!VIDEO_EXTENSIONS.includes(ext)) {
@@ -64,7 +63,8 @@ export async function acceptUpload(body: ReadableStream<Uint8Array>, fileName: s
     let info;
     try {
       info = await probe(original);
-    } catch {
+    } catch (error) {
+      console.warn(`upload ${status.id}: probe failed (${received} bytes): ${(error as Error).message}`);
       throw new UploadError("This file could not be read as a video.", 415);
     }
     if (info.duration > LIMITS.maxDurationSeconds) {
@@ -101,7 +101,6 @@ async function process_(id: string) {
   if (!status) return;
   const startedAt = Date.now();
 
-  // The credit may have run out while this review waited in the queue: say so before any work.
   if (!(await hasCredit())) {
     status.state = "failed";
     status.outOfCredit = true;

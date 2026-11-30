@@ -1,0 +1,36 @@
+# Runs the production image locally: the same build the server runs, ffmpeg included.
+# Use it to test a change before deploying it.
+#
+#   docker compose -f compose.dev.yaml up --build        -> http://localhost:3000
+#   docker compose -f compose.dev.yaml down              (add -v to delete the stored reviews)
+#
+# The key comes from .env.local (FOXELLI_OPENROUTER_API_KEY). For day-to-day coding with hot
+# reload, run `npm run dev` on the host instead (needs Node 22 and ffmpeg).
+name: microdrama-reviewer-dev
+
+services:
+  app:
+    build: .
+    image: microdrama-reviewer:dev
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    env_file:
+      - path: .env.local
+        required: false
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - reviews:/data
+    # The same limits as on the server, so a local test shows the real memory headroom.
+    mem_limit: 2500m
+    cpus: 2
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  reviews:

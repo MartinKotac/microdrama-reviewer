@@ -1,10 +1,6 @@
 import { z } from "zod";
 import { Category, Severity } from "@/domain/review";
 
-/**
- * What a content strategist at a microdrama studio is looking for. Every prompt starts from this so
- * the stages agree on what counts as an issue and how serious it is.
- */
 export const STRATEGIST_GUIDE = `You review microdramas before release: serialized vertical dramas told in 1-2 minute episodes for the phone, built from AI-generated shots. Each shot was generated separately, so the typical failures are the ones generation causes:
 - a character's face, hair, outfit, makeup or apparent age changes from one shot to the next;
 - props, set, lighting or time of day jump between shots of the same scene;
@@ -21,7 +17,6 @@ Severity:
 
 Only report real problems worth fixing. Do not report intentional style (stylised grading, deliberate camera moves, a scene change to a new place or time, a costume change the story explains), compression noise, or the vertical framing itself. When unsure, lower the confidence rather than inventing detail.`;
 
-/** A candidate issue as models return it. `box` is optional evidence for the verifier. */
 export const CandidateSchema = z.object({
   time: z.number().describe("Seconds from the start of the episode where the problem is most visible"),
   category: Category,

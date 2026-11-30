@@ -30,10 +30,6 @@ export async function mapLimit<T, R>(
   return results;
 }
 
-/**
- * Like mapLimit, but one failing item does not sink the rest: it is reported and left out.
- * Errors that `isFatal` accepts (out of credit) still stop everything.
- */
 export async function mapSettled<T, R>(
   items: T[],
   concurrency: number,

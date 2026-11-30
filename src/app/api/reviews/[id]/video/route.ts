@@ -5,7 +5,6 @@ import { isReviewId, proxyPath } from "@/repository/review-store";
 
 export const dynamic = "force-dynamic";
 
-/** Streams the episode's proxy with Range support, so the player can seek to any note. */
 export async function GET(request: Request, ctx: RouteContext<"/api/reviews/[id]/video">) {
   const { id } = await ctx.params;
   if (!isReviewId(id)) return new Response("Not found", { status: 404 });

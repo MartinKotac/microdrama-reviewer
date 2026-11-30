@@ -17,12 +17,12 @@ npm install
 npm run dev                         # open http://localhost:3000 and upload an episode
 ```
 
-**With Docker** (no local Node or ffmpeg needed):
+**With Docker** (no local Node or ffmpeg needed). This runs the same production image the server runs:
 
 ```bash
 cp .env.example .env.local          # set FOXELLI_OPENROUTER_API_KEY
-docker compose -f compose.yaml -f compose.local.yaml up --build
-# open http://localhost:3000
+docker compose -f compose.dev.yaml up --build
+# open http://localhost:3000; stop with: docker compose -f compose.dev.yaml down
 ```
 
 **From the command line**, without the web app:
@@ -32,7 +32,7 @@ npm run review -- path/to/episode.mp4              # prints the notes, cost and 
 npm run review -- path/to/episode.mp4 --baseline   # the standard one-prompt approach, for comparison
 ```
 
-A review of a 1–2 minute episode takes about two to three minutes. Its cost is shown with the result.
+A review of a 1–2 minute episode takes about two to six minutes, depending on how many shots it has. Its cost is shown with the result.
 
 ## Measure accuracy
 
@@ -52,7 +52,7 @@ A judge model matches each of our notes to the strategist's: the same problem wi
 
 ## How it examines the video
 
-The standard approach (whole video and one prompt to a vision model) finds about one issue in five. The video model samples about one frame a second at low resolution, and it can't hold a face in memory across a minute of footage. This reviewer turns the episode into evidence a model can judge reliably:
+The standard approach (whole video and one prompt to a vision model) finds about one issue in five, according to the brief; `npm run review -- episode.mp4 --baseline` runs it for comparison. The video model samples about one frame a second at low resolution, and it can't hold a face in memory across a minute of footage. This reviewer turns the episode into evidence a model can judge reliably:
 
 1. **Shots.** ffmpeg finds every cut, so each shot is examined on its own and every note points to a real moment. A constant-frame-rate copy keeps timecodes identical in ffmpeg, the models and the player.
 2. **Evidence.** For each shot, three full-resolution frames plus a 4 fps frame grid that shows what changes during the shot.
@@ -61,15 +61,24 @@ The standard approach (whole video and one prompt to a vision model) finds about
    - **Continuity:** the last frame before every cut next to the first frame after it.
    - **Visual defects:** each shot against a narrow checklist of hands, faces, morphing over time, on-screen text and rendering.
    - **Audio:** loudness jumps, silences and cut-offs measured by code, then judged by a listening model.
-   - **Whole episode with sound:** lip-sync, voices and story (hook, pacing, cliffhanger).
-4. **Verification.** A model from a different family re-checks every finding against its evidence: zoomed crops, or a short clip with sound. Findings that don't hold up are dropped.
+   - **Whole episode with sound:** lip-sync, voices, and a timed transcript.
+   - **Story and pacing:** code measures the time to the first line, stretches without dialogue, speech rate and long shots from the transcript and the cuts. A model watching the episode judges those numbers against a strategist checklist: hook, slow stretches, missing reactions, missing setup, a reveal spent too early, the cliffhanger, missing subtitles.
+4. **Verification, cheapest first.** Code drops what can't be true (two crops from the same shot are two people, not one changed character). A cheap vision model re-checks each remaining finding against its evidence: the shot's frames and zoomed crops, and for a change over time, the frame from before. Only findings it is unsure of, and lip-sync or audio findings that need a clip with sound, go to a stronger model. Findings that don't hold up are dropped.
 5. **Merge.** Duplicates found by different checks become one note.
 
 Details, the model chosen for each role, and the measured accuracy are in [docs/approach.md](docs/approach.md).
 
+### The harness matters more than the model
+
+The accuracy comes from the harness: cutting the episode into shots, measuring what code can measure, putting the right evidence side by side, and deciding in code what a model never needs to see. Each model only answers a narrow question about evidence prepared for it, so a model is called only when it's needed, and the cheapest one that can answer goes first.
+
+The work went into making the harness give consistent results with inexpensive models: the same evidence, the same narrow questions and the same code rules on every run, so the outcome depends as little as possible on which model answers. Where a cheap model isn't sure, there is a fallback: the finding goes to a stronger model (`MODEL_VERIFY_STRONG`) with the same evidence, and its verdict decides.
+
+The models were chosen to keep a review cheap: about $0.15 for an episode with 30 shots, and $0.8–1.2 for a fast-cut 2-minute episode with 60–80 shots, since most calls are per shot. Every role can be switched to a stronger model with one environment variable (see [Configuration](#configuration)), and results improve with better models without changing any code. To compare models, run `npm run eval` with different `MODEL_*` settings; results are cached per stage and model, so only the stages whose model changed are paid for again.
+
 ## Configuration
 
-All settings are environment variables (see [.env.example](.env.example)). Only `FOXELLI_OPENROUTER_API_KEY` is required. The model for each role can be overridden, for example `MODEL_VERIFY=openai/gpt-6.2-sol`, and so can the limits.
+All settings are environment variables (see [.env.example](.env.example)). Only `FOXELLI_OPENROUTER_API_KEY` is required. The model for each role can be overridden, for example `MODEL_VERIFY_STRONG=openai/gpt-6.2-sol`, and so can the limits.
 
 ## Project layout
 

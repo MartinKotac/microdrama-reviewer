@@ -10,17 +10,14 @@ import type { ShotEvidence } from "@/service/pipeline/evidence";
 import { mapSettled } from "@/service/pipeline/limit";
 
 const MAX_APPEARANCES_PER_CHARACTER = 12;
+const MAX_DOUBTFUL_PAIRS = 3;
 
-/**
- * Character consistency in three steps: find people in every shot (census), group the crops into
- * characters (registry), then compare each character's appearances side by side.
- */
 export async function checkCharacters(
   evidence: ShotEvidence[],
   dir: string,
   usage: Usage,
   signal?: AbortSignal,
-): Promise<{ candidates: Candidate[]; errors: string[] }> {
+): Promise<{ candidates: Candidate[]; errors: string[]; cast: string[] }> {
   await mkdir(dir, { recursive: true });
   const fatal = (e: unknown) => e instanceof OutOfCreditError;
 
@@ -58,30 +55,43 @@ export async function checkCharacters(
     fatal,
     signal,
   );
-  // Each phase is judged against its own calls: all failing means the check did not run.
   if (evidence.length && census.errors.length === evidence.length) throw new Error(`Census failed: ${census.errors[0]}`);
   const appearances = census.results.flatMap((r) => r ?? []);
   const partial = census.errors.length ? [`census: ${census.errors.length} of ${evidence.length} calls failed`] : [];
-  if (appearances.length < 2) return { candidates: [], errors: partial };
+  if (appearances.length < 2) return { candidates: [], errors: partial, cast: [] };
 
-  const characters = await groupCharacters(appearances, usage);
+  const registry = await groupCharacters(appearances, usage);
   const byId = new Map(appearances.map((a) => [a.id, a]));
+  const appearancesOf = (ids: string[]) =>
+    ids
+      .map((id) => byId.get(id))
+      .filter((a): a is Appearance => Boolean(a))
+      .sort((a, b) => a.time - b.time)
+      .filter((a, i, all) => all.findIndex((b) => b.shot === a.shot) === i);
 
-  const recurring = characters.filter((c) => c.appearances.length >= 2);
+  const jobs: { name: string; own: Appearance[]; doubt?: string }[] = registry.characters
+    .map((c) => ({ name: c.name, own: appearancesOf(c.appearances) }))
+    .filter((job) => job.own.length >= 2);
+  const byName = new Map(registry.characters.map((c) => [c.name, c]));
+  for (const pair of registry.possiblySame.slice(0, MAX_DOUBTFUL_PAIRS)) {
+    const a = byName.get(pair.a);
+    const b = byName.get(pair.b);
+    if (!a || !b || a === b) continue;
+    const shotsA = new Set(appearancesOf(a.appearances).map((x) => x.shot));
+    if (appearancesOf(b.appearances).some((x) => shotsA.has(x.shot))) continue;
+    jobs.push({ name: `${a.name} / ${b.name}`, own: appearancesOf([...a.appearances, ...b.appearances]), doubt: pair.reason });
+  }
+
   const comparisons = await mapSettled(
-    recurring,
+    jobs,
     4,
-    async (character) => {
-      const own = character.appearances
-        .map((id) => byId.get(id))
-        .filter((a): a is Appearance => Boolean(a))
-        .sort((a, b) => a.time - b.time);
-      const sampled = sample(own, MAX_APPEARANCES_PER_CHARACTER);
-      const result = await compareAppearances(character.name, sampled, usage);
+    async (job) => {
+      const sampled = sample(job.own, MAX_APPEARANCES_PER_CHARACTER);
+      const result = await compareAppearances(job.name, sampled, usage, job.doubt);
       return result.issues.flatMap((issue): Candidate[] => {
         const at = byId.get(issue.appearance);
-        if (!at) return [];
         const other = byId.get(issue.comparedTo);
+        if (!at || (other && other.shot === at.shot)) return [];
         const crops = (a: Appearance, label: string) => [
           ...(a.faceCrop ? [{ caption: `${label} face (shot ${a.shot + 1})`, file: a.faceCrop }] : []),
           { caption: `${label} full figure (shot ${a.shot + 1})`, file: a.personCrop },
@@ -106,11 +116,16 @@ export async function checkCharacters(
     fatal,
     signal,
   );
-  if (recurring.length && comparisons.errors.length === recurring.length) {
+  if (jobs.length && comparisons.errors.length === jobs.length) {
     throw new Error(`Character comparisons failed: ${comparisons.errors[0]}`);
   }
-  if (comparisons.errors.length) partial.push(`comparisons: ${comparisons.errors.length} of ${recurring.length} calls failed`);
-  return { candidates: comparisons.results.flatMap((r) => r ?? []), errors: partial };
+  if (comparisons.errors.length) partial.push(`comparisons: ${comparisons.errors.length} of ${jobs.length} calls failed`);
+  const cast = [
+    ...registry.characters.map((c) => `${c.name}: ${c.appearances.join(", ")}`),
+    ...registry.possiblySame.map((p) => `possibly the same: ${p.a} / ${p.b} (${p.reason})`),
+    ...jobs.map((job, i) => `compared ${job.name}: ${comparisons.results[i]?.length ?? "failed"} findings`),
+  ];
+  return { candidates: comparisons.results.flatMap((r) => r ?? []), errors: partial, cast };
 }
 
 function sample<T>(items: T[], max: number): T[] {

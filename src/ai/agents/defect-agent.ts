@@ -5,10 +5,6 @@ import type { Usage } from "@/ai/usage";
 import { CandidateList, STRATEGIST_GUIDE, fmt, type ModelCandidate } from "@/ai/agents/shared";
 import type { ShotEvidence } from "@/service/pipeline/evidence";
 
-/**
- * One shot, looked at closely: three full-resolution frames for detail, and frame grids for what
- * changes during the shot. A narrow checklist instead of "find anything wrong".
- */
 export async function scanShotForDefects(evidence: ShotEvidence, totalShots: number, usage: Usage): Promise<ModelCandidate[]> {
   const { shot } = evidence;
   const content: ContentPart[] = [

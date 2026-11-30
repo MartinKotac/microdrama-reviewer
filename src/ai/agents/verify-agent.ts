@@ -19,7 +19,7 @@ const Verdicts = z.object({
     }),
   ),
 });
-export type Verdict = z.infer<typeof Verdicts>["verdicts"][number];
+export type Verdict = z.infer<typeof Verdicts>["verdicts"][number] & { model?: string };
 
 export interface EvidenceImage {
   caption: string;
@@ -30,22 +30,27 @@ const VERIFY_INSTRUCTIONS = `You are the second reviewer. A first-pass scanner r
 - real: you can see (or hear) the problem in the evidence and a strategist would ask for a fix;
 - not_real: the evidence does not show it, or it is explained by angle, light, blur, compression or intent;
 - not_worth_fixing: it is there but no viewer would notice or care.
-Judge every candidate independently and return one verdict per id. Rewrite the description so it states exactly what the evidence shows.`;
+Judge every candidate independently and return one verdict per id. Rewrite the description so it states exactly what the evidence shows. Give a low confidence when the evidence is too small, blurred or ambiguous to decide; a stronger reviewer will look again.`;
 
 function candidateList(candidates: Candidate[]): string {
   return candidates
-    .map((c) => `- id ${c.id} at ${fmt(c.time)} [${CATEGORY_LABEL[c.category]}, ${c.severity}]: ${c.description}`)
+    .map((c) => `- id ${c.id} at ${fmt(c.time)}${c.before != null ? ` (compared with ${fmt(c.before)})` : ""} [${CATEGORY_LABEL[c.category]}, ${c.severity}]: ${c.description}`)
     .join("\n");
 }
 
-/** Verifies candidates that show in still images: frames, grids, crops. */
-export async function verifyWithImages(candidates: Candidate[], images: EvidenceImage[], context: string, usage: Usage): Promise<Verdict[]> {
+export async function verifyWithImages(
+  candidates: Candidate[],
+  images: EvidenceImage[],
+  context: string,
+  usage: Usage,
+  model: string = MODELS.verify,
+): Promise<Verdict[]> {
   const content: ContentPart[] = [text(context)];
   for (const image of images) content.push(text(image.caption), jpeg(await readFile(image.file)));
   content.push(text(`Candidates:\n${candidateList(candidates)}`));
   const result = await callStructured({
-    model: MODELS.verify,
-    stage: "verify",
+    model,
+    stage: model === MODELS.verify ? "verify" : "verify-strong",
     usage,
     schemaName: "verdicts",
     schema: Verdicts,
@@ -53,14 +58,13 @@ export async function verifyWithImages(candidates: Candidate[], images: Evidence
     system: `${STRATEGIST_GUIDE}\n\n${VERIFY_INSTRUCTIONS}`,
     content,
   });
-  return result.verdicts;
+  return result.verdicts.map((v) => ({ ...v, model }));
 }
 
-/** Verifies candidates that need motion and sound (lip-sync, voices, audio) on a short clip. */
 export async function verifyWithClip(candidates: Candidate[], clip: string, clipStart: number, usage: Usage): Promise<Verdict[]> {
   const result = await callStructured({
-    model: MODELS.verify,
-    stage: "verify",
+    model: MODELS.verifyStrong,
+    stage: "verify-strong",
     usage,
     schemaName: "verdicts",
     schema: Verdicts,
@@ -71,5 +75,5 @@ export async function verifyWithClip(candidates: Candidate[], clip: string, clip
       text(`This clip starts at ${fmt(clipStart)} in the episode; give times in episode seconds.\nCandidates:\n${candidateList(candidates)}`),
     ],
   });
-  return result.verdicts;
+  return result.verdicts.map((v) => ({ ...v, model: MODELS.verifyStrong }));
 }

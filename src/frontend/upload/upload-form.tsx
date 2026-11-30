@@ -34,9 +34,7 @@ export function UploadForm({ outOfCredit, maxMb, maxSeconds }: Props) {
       let body: { id?: string; error?: string; outOfCredit?: boolean } = {};
       try {
         body = JSON.parse(xhr.responseText);
-      } catch {
-        // keep the generic error
-      }
+      } catch {}
       if (xhr.status === 201 && body.id) {
         router.push(`/review/${body.id}`);
         return;

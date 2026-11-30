@@ -1,4 +1,3 @@
-/** Shown to whoever opens the app when the OpenRouter credit has run out. */
 export function CreditNotice() {
   return (
     <div className="notice" role="alert">

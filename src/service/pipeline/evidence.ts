@@ -13,9 +13,7 @@ export interface Frame {
 
 export interface ShotEvidence {
   shot: Shot;
-  /** First, middle and last frame, high resolution, from the original upload. */
   keyframes: Frame[];
-  /** One grid per window of at most 5 s, from the proxy: motion within the shot. */
   grids: { start: number; end: number; file: string; times: number[] }[];
 }
 
@@ -44,7 +42,6 @@ export async function extractEvidence(original: string, proxy: string, shots: Sh
   });
 }
 
-/** A frame at an arbitrary time (for verifying candidates the whole-episode pass raised). */
 export async function frameAt(original: string, time: number, dir: string): Promise<Frame> {
   // Unique per call: parallel verify groups may ask for the same moment.
   const file = path.join(dir, `t-${Math.round(time * 1000)}-${randomBytes(4).toString("hex")}.jpg`);

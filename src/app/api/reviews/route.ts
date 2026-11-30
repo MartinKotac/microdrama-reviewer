@@ -5,7 +5,6 @@ import { clientIp } from "@/web/request-context";
 
 export const dynamic = "force-dynamic";
 
-/** Upload an episode: the raw file is the request body, its name in `x-file-name`. */
 export async function POST(request: Request) {
   if (!(await hasCredit())) {
     return Response.json({ error: "Reviews are paused: the AI credit for this demo is used up.", outOfCredit: true }, { status: 402 });
@@ -20,7 +19,6 @@ export async function POST(request: Request) {
   try {
     fileName = decodeURIComponent(request.headers.get("x-file-name") ?? fileName);
   } catch {
-    // keep the default name
   }
   try {
     const id = await acceptUpload(request.body, fileName);

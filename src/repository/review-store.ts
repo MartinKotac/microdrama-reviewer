@@ -3,14 +3,6 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import path from "node:path";
 import { STAGES, type ReviewResult, type ReviewStatus } from "@/domain/review";
 
-/**
- * Reviews live on disk, one folder each: no database. A review is written once by its job and then
- * only read by id, which is what files are good at.
- *
- *   <DATA_DIR>/reviews/<id>/status.json   stage progress, rewritten as the job runs
- *   <DATA_DIR>/reviews/<id>/result.json   the notes, cost and duration
- *   <DATA_DIR>/reviews/<id>/proxy.mp4     the copy the player streams
- */
 const ROOT = path.resolve(process.env.DATA_DIR || "./data", "reviews");
 const RETENTION_DAYS = Number(process.env.RETENTION_DAYS) || 3;
 const ID = /^[A-Za-z0-9_-]{12}$/;
@@ -57,7 +49,6 @@ export const saveResult = (result: ReviewResult) => writeJson(path.join(reviewDi
 export const loadResult = (id: string) => readJson<ReviewResult>(path.join(reviewDir(id), "result.json"));
 export const proxyPath = (id: string) => path.join(reviewDir(id), "proxy.mp4");
 
-/** After a review, only what the page needs is kept: frames, crops and the upload itself go. */
 export async function pruneWorkFiles(id: string) {
   const dir = reviewDir(id);
   for (const entry of await readdir(dir)) {
@@ -66,7 +57,6 @@ export async function pruneWorkFiles(id: string) {
   }
 }
 
-/** Deletes reviews older than the retention period. */
 export async function deleteExpired() {
   let entries: string[];
   try {
@@ -79,8 +69,6 @@ export async function deleteExpired() {
     const dir = path.join(ROOT, entry);
     try {
       if ((await stat(dir)).mtimeMs < cutoff) await rm(dir, { recursive: true, force: true });
-    } catch {
-      // already gone
-    }
+    } catch {}
   }
 }

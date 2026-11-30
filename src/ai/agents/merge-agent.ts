@@ -14,10 +14,6 @@ const Groups = z.object({
   ),
 });
 
-/**
- * Several stages see the same problem (the defect scan and the whole-episode pass both notice a
- * mangled hand). A text-only pass groups notes about the same problem so the strategist reads it once.
- */
 export async function groupDuplicates(issues: Issue[], usage: Usage) {
   const list = issues
     .map((i) => `- id ${i.id} at ${fmt(i.time)} [${CATEGORY_LABEL[i.category]}]: ${i.description}`)

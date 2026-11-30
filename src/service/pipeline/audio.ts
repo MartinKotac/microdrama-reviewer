@@ -5,7 +5,6 @@ export interface AudioFinding {
   time: number;
   kind: "dropout" | "volume_jump" | "cut_off" | "spike";
   measured: string;
-  /** How far past the threshold, for ranking. */
   magnitude: number;
 }
 
@@ -15,11 +14,6 @@ const median = (values: number[]) => {
   return sorted[Math.floor(sorted.length / 2)];
 };
 
-/**
- * Measures what a meter measures better than a model: silences, loudness jumps at cuts, sound that
- * stops dead at a cut, sudden spikes. These are only candidates; a listening model decides whether
- * each one is a problem or a dramatic pause.
- */
 export async function measureAudio(proxy: string, shots: Shot[], duration: number): Promise<AudioFinding[]> {
   const [points, quiet] = await Promise.all([loudness(proxy), silences(proxy)]);
   const level = (from: number, to: number) => median(points.filter((p) => p.time >= from && p.time <= to).map((p) => p.lufs));

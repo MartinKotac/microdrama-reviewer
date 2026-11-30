@@ -1,17 +1,3 @@
-/**
- * Scores the reviewer against the strategist's notes.
- *
- *   npm run eval                       every episode in examples/, pipeline and baseline
- *   npm run eval -- --only ep1,ep2     some episodes
- *   npm run eval -- --mode pipeline    skip the baseline (or --mode baseline)
- *   npm run eval -- --no-cache         pay for every model call again
- *
- * examples/<episode>/ holds one video file and notes.json:
- *   [{ "time": "0:12.5" | 12.5, "category": "...", "severity": "critical" | "minor", "description": "..." }]
- *
- * Model results are cached per stage under runs/, so rerunning after changing one stage only pays
- * for that stage. Reports go to runs/report-<timestamp>.md.
- */
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -37,7 +23,7 @@ const EXAMPLES = path.resolve("examples");
 const RUNS = path.resolve("runs");
 
 interface StrategistNote {
-  time: string | number;
+  time?: string | number | null;
   category?: string;
   severity?: string;
   description: string;
@@ -51,6 +37,7 @@ interface Score {
   matched: number;
   validExtra: number;
   falsePositive: number;
+  timed: number;
   timecodeOk: number;
   costUsd: number;
   seconds: number;
@@ -60,7 +47,8 @@ interface Score {
   extras: { note: Note; reasoning: string }[];
 }
 
-function parseTime(value: string | number): number {
+function parseTime(value: string | number | null | undefined): number | null {
+  if (value == null || value === "whole") return null;
   if (typeof value === "number") return value;
   const parts = value.trim().split(":").map(Number);
   return parts.reduce((total, part) => total * 60 + part, 0);
@@ -93,6 +81,7 @@ function score(episode: string, mode: string, strategist: Note[], output: RunOut
 
   const matchedStrategist = new Set<string>();
   const matchedReview = new Set<string>();
+  let timed = 0;
   let timecodeOk = 0;
   for (const m of judgement.matches) {
     const s = strategistById.get(m.strategistId);
@@ -100,6 +89,8 @@ function score(episode: string, mode: string, strategist: Note[], output: RunOut
     if (!s || !r || matchedStrategist.has(s.id)) continue;
     matchedStrategist.add(s.id);
     matchedReview.add(r.id);
+    if (s.time == null || r.time == null) continue;
+    timed++;
     const sameShot = shotOf(s.time) >= 0 && shotOf(s.time) === shotOf(r.time);
     if (Math.abs(s.time - r.time) <= 2 || sameShot) timecodeOk++;
   }
@@ -130,6 +121,7 @@ function score(episode: string, mode: string, strategist: Note[], output: RunOut
     matched: matchedStrategist.size,
     validExtra: extras.length,
     falsePositive: falsePositives.length,
+    timed,
     timecodeOk,
     costUsd: output.usage.totalUsd,
     seconds,
@@ -140,6 +132,7 @@ function score(episode: string, mode: string, strategist: Note[], output: RunOut
   };
 }
 
+const when = (time: number | null) => (time == null ? "whole" : formatTime(time));
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "–");
 
 function report(scores: Score[], judgeCost: number): string {
@@ -148,22 +141,22 @@ function report(scores: Score[], judgeCost: number): string {
   lines.push(`Models: ${Object.entries(MODELS).map(([k, v]) => `${k}=${v}`).join(", ")}`, "");
   lines.push("| Episode | Mode | Found | False positives | Valid extras | Timecodes | Cost | Time |", "|---|---|---|---|---|---|---|---|");
   for (const s of scores) {
-    lines.push(`| ${s.episode} | ${s.mode} | ${s.matched}/${s.strategist} (${pct(s.matched, s.strategist)}) | ${s.falsePositive}/${s.review} (${pct(s.falsePositive, s.review)}) | ${s.validExtra} | ${pct(s.timecodeOk, s.matched)} | $${s.costUsd.toFixed(3)} | ${s.seconds.toFixed(0)} s |`);
+    lines.push(`| ${s.episode} | ${s.mode} | ${s.matched}/${s.strategist} (${pct(s.matched, s.strategist)}) | ${s.falsePositive}/${s.review} (${pct(s.falsePositive, s.review)}) | ${s.validExtra} | ${pct(s.timecodeOk, s.timed)} | $${s.costUsd.toFixed(3)} | ${s.seconds.toFixed(0)} s |`);
   }
   for (const mode of modes) {
     const own = scores.filter((s) => s.mode === mode);
     if (!own.length) continue;
     const sum = (key: keyof Score) => own.reduce((t, s) => t + (s[key] as number), 0);
-    lines.push(`| **all** | **${mode}** | **${sum("matched")}/${sum("strategist")} (${pct(sum("matched"), sum("strategist"))})** | **${sum("falsePositive")}/${sum("review")} (${pct(sum("falsePositive"), sum("review"))})** | ${sum("validExtra")} | ${pct(sum("timecodeOk"), sum("matched"))} | $${(sum("costUsd") / own.length).toFixed(3)} avg | ${(sum("seconds") / own.length).toFixed(0)} s avg |`);
+    lines.push(`| **all** | **${mode}** | **${sum("matched")}/${sum("strategist")} (${pct(sum("matched"), sum("strategist"))})** | **${sum("falsePositive")}/${sum("review")} (${pct(sum("falsePositive"), sum("review"))})** | ${sum("validExtra")} | ${pct(sum("timecodeOk"), sum("timed"))} | $${(sum("costUsd") / own.length).toFixed(3)} avg | ${(sum("seconds") / own.length).toFixed(0)} s avg |`);
   }
   lines.push("", `Judge cost: $${judgeCost.toFixed(3)}`, "");
 
   for (const s of scores) {
     lines.push(`## ${s.episode} — ${s.mode}`, "");
     lines.push("Recall by category: " + Object.entries(s.byCategory).map(([c, v]) => `${c} ${v.found}/${v.total}`).join(", "), "");
-    lines.push("**Missed**", ...s.missed.map((n) => `- ${formatTime(n.time)} [${n.category}] ${n.description}`), "");
-    lines.push("**False positives**", ...s.falsePositives.map((f) => `- ${formatTime(f.note.time)} [${f.note.category}] ${f.note.description} — _${f.reasoning}_`), "");
-    lines.push("**Valid extras (check by hand)**", ...s.extras.map((f) => `- ${formatTime(f.note.time)} [${f.note.category}] ${f.note.description} — _${f.reasoning}_`), "");
+    lines.push("**Missed**", ...s.missed.map((n) => `- ${when(n.time)} [${n.category}] ${n.description}`), "");
+    lines.push("**False positives**", ...s.falsePositives.map((f) => `- ${when(f.note.time)} [${f.note.category}] ${f.note.description} — _${f.reasoning}_`), "");
+    lines.push("**Valid extras (check by hand)**", ...s.extras.map((f) => `- ${when(f.note.time)} [${f.note.category}] ${f.note.description} — _${f.reasoning}_`), "");
   }
   return lines.join("\n");
 }
@@ -189,7 +182,7 @@ for (const episode of episodes) {
     const judgement = await judgeReview(episode.notes, review, output.shots, judgeUsage);
     const s = score(episode.name, mode, episode.notes, output, judgement, seconds);
     scores.push(s);
-    await writeFile(path.join(workDir, "last-run.json"), JSON.stringify({ issues: output.issues, trace: output.trace, judgement, usage: output.usage.toJSON(), incomplete: output.incomplete }, null, 2));
+    await writeFile(path.join(workDir, "last-run.json"), JSON.stringify({ issues: output.issues, trace: output.trace, cast: output.cast, judgement, usage: output.usage.toJSON(), incomplete: output.incomplete }, null, 2));
     console.log(`found ${s.matched}/${s.strategist}, false positives ${s.falsePositive}/${s.review}, $${s.costUsd.toFixed(3)}${output.incomplete.length ? `, incomplete: ${output.incomplete.join("; ")}` : ""}`);
   }
 }
