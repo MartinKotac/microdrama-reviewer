@@ -109,6 +109,7 @@ async function post(body: Record<string, unknown>, call: StructuredCall<z.ZodTyp
   }
 
   const payload = await response.text();
+  if (response.status === 402 && /in-flight/i.test(payload)) throw new ProviderError(`${call.model} HTTP 402: credit is reserved by requests in flight`, true);
   if (response.status === 402) throw new OutOfCreditError(payload.slice(0, 200));
   if (!response.ok) {
     const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
