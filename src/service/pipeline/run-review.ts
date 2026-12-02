@@ -137,12 +137,12 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
     if (!errors.length) return;
     // Every call failing means the stage did not run, not that it found nothing.
     if (errors.length === total) throw new Error(errors[0]);
-    incomplete.push(`${key}: ${errors.length} of ${total} calls failed`);
+    incomplete.push(`${key}: ${errors.length} of ${total} calls failed (${errors[0].slice(0, 160)})`);
   };
 
   let cast: string[] = [];
   const watching = stage<WatchResult | null>("watch", null, () =>
-    cached(cacheDir, "watch", [shotKey, MODELS.watch], usage, (u) => watchEpisode(watchCopy, shots, u)),
+    cached(cacheDir, "watch", [shotKey, MODELS.watch], usage, (u) => watchEpisode(watchCopy, shots, u)).then((w) => repairClockTimes(w, video.duration)),
   );
   const scans = await Promise.allSettled([
     watching,
@@ -197,6 +197,8 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
       if (!watched) throw new Error("needs the watch stage");
       const measured = describePacing(measurePacing(watched.transcript, shots, video.duration), video.duration);
       const result = await cached(cacheDir, "story", [shotKey, MODELS.story, measured], usage, (u) => judgeStory(watchCopy, watched.summary, watched.transcript, measured, u));
+      const fix = clockToSeconds(result.issues.map((i) => i.time), video.duration);
+      if (fix) for (const issue of result.issues) issue.time = fix(issue.time);
       const missing = result.subtitles ? [] : result.issues.filter((i) => i.aspect === "subtitles").slice(0, 1);
       const performance = result.issues.filter((i) => PERFORMANCE_ASPECTS.includes(i.aspect) && i.confidence >= THRESHOLDS.subjective);
       const storyNotes = result.issues
@@ -337,6 +339,29 @@ function toCandidate(c: ModelCandidate, source: string, shot: number, otherShot:
 }
 
 const key = (c: Candidate) => [c.source, c.time, c.description];
+
+/**
+ * A video model sometimes writes 1:16.5 as 116.5 once past the first minute, which puts every later
+ * line and note up to a minute too late. When times run past the end of the episode and all of them
+ * read as minutes and seconds (no value from 60 to 99, the seconds part under 60), convert them back.
+ */
+export function clockToSeconds(times: number[], duration: number): ((t: number) => number) | null {
+  const finite = times.filter((t) => Number.isFinite(t));
+  if (!finite.length || Math.max(...finite) <= duration + 1) return null;
+  const asClock = (t: number) => (t < 60 ? t : Math.floor(t / 100) * 60 + (t % 100));
+  const readsAsClock = finite.every((t) => t < 60 || (t >= 100 && t % 100 < 60));
+  if (!readsAsClock || Math.max(...finite.map(asClock)) > duration + 1) return null;
+  return asClock;
+}
+
+function repairClockTimes(watch: WatchResult, duration: number): WatchResult {
+  // The transcript and the issues are written separately and can slip independently.
+  const lineFix = clockToSeconds(watch.transcript.flatMap((l) => [l.start, l.end]), duration);
+  const issueFix = clockToSeconds(watch.issues.flatMap((i) => [i.time, ...(i.before != null ? [i.before] : [])]), duration);
+  const transcript = lineFix ? watch.transcript.map((l) => ({ ...l, start: lineFix(l.start), end: lineFix(l.end) })) : watch.transcript;
+  const issues = issueFix ? watch.issues.map((i) => ({ ...i, time: issueFix(i.time), before: i.before != null ? issueFix(i.before) : i.before })) : watch.issues;
+  return { ...watch, transcript: transcript.filter((l) => l.start < duration), issues };
+}
 
 /**
  * Notes on spoken lines: the listener's own notes, plus a note code writes from a line's labels

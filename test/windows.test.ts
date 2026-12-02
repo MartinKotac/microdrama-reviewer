@@ -57,3 +57,11 @@ test("dialogue is cut into clips of about 20 s without splitting a line", async 
 function nan() {
   return Number.NaN;
 }
+
+test("times written as minutes and seconds are converted back", async () => {
+  const { clockToSeconds } = await import("@/service/pipeline/run-review");
+  const fix = clockToSeconds([1.3, 50, 116.5, 205, 240.8], 165.8)!;
+  assert.deepEqual([1.3, 50, 116.5, 205, 240.8].map((t) => Math.round(fix(t) * 10) / 10), [1.3, 50, 76.5, 125, 160.8]);
+  assert.equal(clockToSeconds([10, 70, 150], 200), null, "times within the episode are left alone");
+  assert.equal(clockToSeconds([10, 75, 250], 200), null, "a value from 60 to 99 means they were seconds after all");
+});

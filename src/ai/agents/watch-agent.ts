@@ -44,6 +44,7 @@ export async function watchEpisode(watchCopy: string, shots: Shot[], usage: Usag
       text(`Watch and listen to the whole episode. The cuts were measured precisely; use them to anchor every time you give:
 ${shotList}
 
+Give every time in plain seconds from the start of the episode (75.5, never 1:15.5 or 115.5 for 1:15.5).
 1. Transcribe every spoken line with start and end time and who says it.
 2. Summarise the episode.
 3. List the issues that need time, motion and sound to notice (single shots and story are judged separately):
