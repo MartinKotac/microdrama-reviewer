@@ -93,7 +93,7 @@ All calls go through OpenRouter with JSON-schema structured output (`src/ai/open
 
 Every role can be switched with one environment variable (`src/ai/models.ts`), and results improve with stronger models without any code change. The harness was built to give consistent results with inexpensive models. Where a cheap model isn't sure, the finding falls back to a stronger one.
 
-**Cost and time:** about $0.15 and 2 minutes for an episode with 30 shots. A fast-cut episode with 60–80 shots in two minutes costs $0.8–1.2 and takes 3–6 minutes, because most calls are per shot.
+**Cost and time:** measured on the example episodes (1.5–3.5 minutes, 50–90 shots): $0.47–0.63 and 4–6 minutes per review. Shots are reviewed eight per call, so cost grows with the number of shots far more slowly than with one call per shot (the first version cost $1.20 for 77 shots). The character comparison is about 40% of the cost.
 
 ## Run it
 
