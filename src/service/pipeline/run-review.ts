@@ -199,14 +199,13 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
       const result = await cached(cacheDir, "story", [shotKey, MODELS.story, measured], usage, (u) => judgeStory(watchCopy, watched.summary, watched.transcript, measured, u));
       const fix = clockToSeconds(result.issues.map((i) => i.time), video.duration);
       if (fix) for (const issue of result.issues) issue.time = fix(issue.time);
-      const missing = result.subtitles ? [] : result.issues.filter((i) => i.aspect === "subtitles").slice(0, 1);
       const performance = result.issues.filter((i) => PERFORMANCE_ASPECTS.includes(i.aspect) && i.confidence >= THRESHOLDS.subjective);
       const storyNotes = result.issues
-        .filter((i) => i.aspect !== "subtitles" && !PERFORMANCE_ASPECTS.includes(i.aspect) && i.confidence >= THRESHOLDS.story)
+        .filter((i) => !PERFORMANCE_ASPECTS.includes(i.aspect) && i.confidence >= THRESHOLDS.story)
         .sort((a, b) => b.confidence - a.confidence)
         .slice(0, THRESHOLDS.maxStoryNotes);
-      const category = (aspect: string): Category => (aspect === "subtitles" ? "other" : PERFORMANCE_ASPECTS.includes(aspect) ? "performance" : "story");
-      return [...missing, ...storyNotes, ...performance].map((i): Issue => ({ id: "", time: clampTime(i.time, video.duration), category: category(i.aspect), severity: i.severity, description: i.description, confidence: clamp01(i.confidence), source: `story:${i.aspect}` }));
+      const category = (aspect: string): Category => (PERFORMANCE_ASPECTS.includes(aspect) ? "performance" : "story");
+      return [...storyNotes, ...performance].map((i): Issue => ({ id: "", time: clampTime(i.time, video.duration), category: category(i.aspect), severity: i.severity, description: i.description, confidence: clamp01(i.confidence), source: `story:${i.aspect}` }));
     }),
     stage<Issue[]>("listen", [], async () => {
       const watched = await watching;

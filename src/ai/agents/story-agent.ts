@@ -7,12 +7,11 @@ import { STRATEGIST_GUIDE, fmt } from "@/ai/agents/shared";
 import { Severity } from "@/domain/review";
 import type { Line } from "@/service/pipeline/pacing";
 
-export const STORY_ASPECTS = ["hook", "pacing", "reactions", "setup", "reveal", "completeness", "ending", "subtitles", "delivery", "acting"] as const;
+export const STORY_ASPECTS = ["hook", "pacing", "reactions", "setup", "reveal", "completeness", "ending", "delivery", "acting"] as const;
 /** Aspects that are notes on the performance rather than the story. */
 export const PERFORMANCE_ASPECTS: readonly string[] = ["delivery", "acting"];
 
 const StoryResult = z.object({
-  subtitles: z.boolean().describe("True if the spoken lines appear as burned-in subtitles on screen"),
   issues: z.array(
     z.object({
       aspect: z.enum(STORY_ASPECTS),
@@ -33,7 +32,6 @@ const CHECKLIST = `Judge the episode the way a microdrama strategist does. Viewe
 - reveal: is the big twist spent too early, leaving nothing to build toward?
 - completeness: does the episode tell a whole piece of story, or is a needed beat missing?
 - ending: does it end on a cliffhanger that makes the viewer want the next episode?
-- subtitles: dialogue should be readable on screen; report missing subtitles once, at 0.
 Story notes: at most six.
 
 Then the performance, line by line through the transcript, listening:

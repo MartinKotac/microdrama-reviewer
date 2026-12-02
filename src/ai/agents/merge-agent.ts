@@ -9,7 +9,7 @@ const Groups = z.object({
   groups: z.array(
     z.object({
       ids: z.array(z.string()).describe("Ids of notes that describe the same problem"),
-      description: z.string().describe("One sentence covering the merged note; mention later repeats with their times"),
+      description: z.string().describe("One sentence covering the merged note, with no times in it"),
     }),
   ),
 });

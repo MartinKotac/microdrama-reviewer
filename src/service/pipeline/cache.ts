@@ -13,7 +13,7 @@ export const PIPELINE_VERSION = "4";
 export const STAGE_VERSIONS: Record<string, number> = {
   watch: 2,
   windows: 3,
-  story: 2,
+  story: 3,
   listen: 2,
 };
 

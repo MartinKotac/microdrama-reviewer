@@ -9,7 +9,7 @@ import type { AudioFinding } from "@/service/pipeline/audio";
 
 const Listening = z.object({
   isProblem: z.boolean().describe("True only if a viewer would hear this as a mistake, not as intended"),
-  description: z.string().describe("One sentence, strategist style, describing what is heard"),
+  description: z.string().describe("One sentence, strategist style, describing what is heard, with no times in it"),
   severity: Severity,
   confidence: z.number(),
 });
