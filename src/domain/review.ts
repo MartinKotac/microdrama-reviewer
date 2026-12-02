@@ -78,6 +78,7 @@ export const STAGES = [
   { key: "windows", label: "Reviewing the shots in sequence" },
   { key: "audio", label: "Measuring the audio" },
   { key: "story", label: "Judging the story and pacing" },
+  { key: "listen", label: "Listening to every line" },
   { key: "verify", label: "Verifying every finding" },
   { key: "merge", label: "Merging duplicates" },
 ] as const;

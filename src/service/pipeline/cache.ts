@@ -14,6 +14,7 @@ export const STAGE_VERSIONS: Record<string, number> = {
   watch: 2,
   windows: 3,
   story: 2,
+  listen: 2,
 };
 
 export async function cached<T>(

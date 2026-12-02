@@ -46,3 +46,14 @@ test("merging joins notes at the same moment, never repeats later on", async () 
   const merged = applyGroups([note("a", 10), note("b", 11.5), note("c", 40)], [{ ids: ["a", "b", "c"], description: "wide shots" }]);
   assert.deepEqual(merged.map((m) => [m.time, m.description]).sort(), [[10, "wide shots"], [40, "c"]]);
 });
+
+test("dialogue is cut into clips of about 20 s without splitting a line", async () => {
+  const { dialogueChunks } = await import("@/ai/agents/listen-agent");
+  const line = (start: number, end: number) => ({ start, end });
+  const chunks = dialogueChunks([line(30, 34), line(1, 3), line(4, 8), line(15, 19), line(19.5, 24), line(nan(), 2)]);
+  assert.deepEqual(chunks.map((c) => c.map((l) => l.start)), [[1, 4, 15], [19.5, 30]]);
+});
+
+function nan() {
+  return Number.NaN;
+}

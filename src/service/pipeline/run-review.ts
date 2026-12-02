@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { judgeAudioFinding } from "@/ai/agents/audio-agent";
+import { dialogueChunks, listenToLines, type LineRead, type SpokenLine } from "@/ai/agents/listen-agent";
 import { baselineReview } from "@/ai/agents/baseline-agent";
 import { groupDuplicates } from "@/ai/agents/merge-agent";
 import { clamp01, normalizeBox, type ModelCandidate } from "@/ai/agents/shared";
@@ -205,6 +206,22 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
       const category = (aspect: string): Category => (aspect === "subtitles" ? "other" : PERFORMANCE_ASPECTS.includes(aspect) ? "performance" : "story");
       return [...missing, ...storyNotes, ...performance].map((i): Issue => ({ id: "", time: clampTime(i.time, video.duration), category: category(i.aspect), severity: i.severity, description: i.description, confidence: clamp01(i.confidence), source: `story:${i.aspect}` }));
     }),
+    stage<Issue[]>("listen", [], async () => {
+      const watched = await watching;
+      if (!watched) throw new Error("needs the watch stage");
+      if (!video.hasAudio || !watched.transcript.length) return [];
+      const chunks = dialogueChunks(watched.transcript);
+      const { results, errors } = await mapSettled(chunks, 4, async (lines, index) => {
+        const start = Math.max(0, lines[0].start - 0.5);
+        const end = Math.min(video.duration, lines[lines.length - 1].end + 1);
+        const clip = path.join(frames, `lines-${index}.mp4`);
+        await extractClip(watchCopy, start, end - start, clip);
+        const result = await cached(cacheDir, "listen", [fileKey, MODELS.watch, start, lines], usage, (u) => listenToLines(clip, start, lines, watched.summary, u));
+        return lineIssues(lines, result.lines, result.notes, video.duration);
+      }, fatal, signal);
+      noteErrors("listen", errors, chunks.length);
+      return results.flatMap((r) => r ?? []);
+    }),
   ]);
   // Wait for every stage to settle before failing, so nothing still runs when the review is released.
   const scanFailure = scans.find((s): s is PromiseRejectedResult => s.status === "rejected");
@@ -215,6 +232,7 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
   const sequences = settledValue(scans[2]);
   const audio = settledValue(scans[3]);
   const story = settledValue(scans[4]);
+  const listened = settledValue(scans[5]);
 
   if (["watch", "characters", "windows"].every((k) => incomplete.includes(k))) {
     throw new Error("Every visual check failed; see the stage errors above.");
@@ -285,6 +303,7 @@ export async function runReview(options: RunOptions): Promise<RunOutput> {
   }
   kept.push(...story.map((s, i) => ({ ...s, id: `s${i + 1}` })));
   kept.push(...audio.map((a, i) => ({ ...a, id: `a${i + 1}` })));
+  kept.push(...listened.map((l, i) => ({ ...l, id: `l${i + 1}` })));
 
   const merged = await stage<Issue[]>("merge", kept, async () => {
     if (kept.length < 2) return kept;
@@ -318,6 +337,36 @@ function toCandidate(c: ModelCandidate, source: string, shot: number, otherShot:
 }
 
 const key = (c: Candidate) => [c.source, c.time, c.description];
+
+/**
+ * Notes on spoken lines: the listener's own notes, plus a note code writes from a line's labels
+ * when the listener flagged a problem but wrote nothing for it (confidence just above the cutoff).
+ */
+export function lineIssues(lines: SpokenLine[], reads: LineRead[], notes: { line: number; category: "performance" | "audio"; severity: "critical" | "minor"; description: string; confidence: number }[], duration: number): Issue[] {
+  const out: Issue[] = [];
+  const at = (n: number) => lines[n - 1];
+  const noted = new Set<number>();
+  for (const note of notes) {
+    const line = at(note.line);
+    if (!line || note.confidence < THRESHOLDS.subjective) continue;
+    noted.add(note.line);
+    out.push({ id: "", time: clampTime(line.start, duration), category: note.category, severity: note.severity, description: note.description, confidence: clamp01(note.confidence), source: "listen" });
+  }
+  for (const read of reads) {
+    const line = at(read.line);
+    if (!line || noted.has(read.line)) continue;
+    const quote = `${line.speaker}'s "${line.line.length > 50 ? `${line.line.slice(0, 50)}…` : line.line}"`;
+    const problem =
+      read.audible === "hard_to_hear" ? { category: "audio" as const, text: `${quote} is hard to hear: bring the voice up over the music and effects.` }
+      : read.voice === "robotic" ? { category: "performance" as const, text: `${quote} sounds robotic, like text-to-speech; it needs a natural read.` }
+      : read.emotion !== "fits" || read.delivery <= 2 ? { category: "performance" as const, text: `${quote} sounds ${read.heard}, but the moment calls for ${read.moment}.` }
+      : read.accent === "off" ? { category: "audio" as const, text: `${quote} is spoken in an accent that doesn't fit the character.` }
+      : read.timing !== "ok" ? { category: "performance" as const, text: read.timing === "rushed" ? `${quote} is rushed with no pauses; give the line room to breathe.` : `${quote} gets no moment to land before the next line; add a beat after it.` }
+      : null;
+    if (problem) out.push({ id: "", time: clampTime(line.start, duration), category: problem.category, severity: "minor", description: problem.text, confidence: 0.62, source: "listen:label" });
+  }
+  return out;
+}
 
 /** Critical notes outrank minor ones of similar confidence when the cap cuts the list. */
 const rank = (issue: Issue) => issue.confidence + (issue.severity === "critical" ? 0.1 : 0);
