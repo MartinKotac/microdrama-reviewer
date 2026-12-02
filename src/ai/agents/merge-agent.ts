@@ -29,7 +29,7 @@ export async function groupDuplicates(issues: Issue[], usage: Usage) {
     content: [
       text(`Review notes for one episode:\n${list}
 
-Group notes that describe the same problem: the same defect noticed twice, or the same inconsistency repeating (the same character's changed outfit noted in several shots). Notes about different problems, different characters or clearly different moments stay separate, even if similar in kind. Return only groups of two or more ids, each with one merged sentence.`),
+Group notes that describe the same problem at the same moment: the same defect or the same shot noted twice by different checks. A problem of the same kind at another moment is a separate note (a strategist writes "wide shots again" each time it happens), so notes more than 3 seconds apart stay separate, as do notes about different problems or characters. Return only groups of two or more ids, each with one merged sentence.`),
     ],
   });
   return result.groups.filter((g) => g.ids.length >= 2);

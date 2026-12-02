@@ -144,6 +144,19 @@ export async function frameGrid(src: string, start: number, end: number, dst: st
   return times;
 }
 
+/** Puts frames side by side at one height: a shot's start, middle and end in a single image. */
+export async function frameStrip(files: string[], dst: string, height = 560) {
+  const inputs = files.flatMap((f) => ["-i", f]);
+  const scaled = files.map((_, i) => `[${i}:v]scale=-2:${height}[f${i}]`).join(";");
+  const joined = files.map((_, i) => `[f${i}]`).join("");
+  await run("ffmpeg", [
+    ...inputs,
+    "-filter_complex", `${scaled};${joined}hstack=inputs=${files.length}`,
+    "-frames:v", "1", "-q:v", "4",
+    dst,
+  ]);
+}
+
 export async function cropRegion(
   image: string,
   box: [number, number, number, number],

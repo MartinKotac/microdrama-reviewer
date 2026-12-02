@@ -7,7 +7,9 @@ import { STRATEGIST_GUIDE, fmt } from "@/ai/agents/shared";
 import { Severity } from "@/domain/review";
 import type { Line } from "@/service/pipeline/pacing";
 
-export const STORY_ASPECTS = ["hook", "pacing", "reactions", "setup", "reveal", "completeness", "ending", "subtitles"] as const;
+export const STORY_ASPECTS = ["hook", "pacing", "reactions", "setup", "reveal", "completeness", "ending", "subtitles", "delivery", "acting"] as const;
+/** Aspects that are notes on the performance rather than the story. */
+export const PERFORMANCE_ASPECTS: readonly string[] = ["delivery", "acting"];
 
 const StoryResult = z.object({
   subtitles: z.boolean().describe("True if the spoken lines appear as burned-in subtitles on screen"),
@@ -32,7 +34,14 @@ const CHECKLIST = `Judge the episode the way a microdrama strategist does. Viewe
 - completeness: does the episode tell a whole piece of story, or is a needed beat missing?
 - ending: does it end on a cliffhanger that makes the viewer want the next episode?
 - subtitles: dialogue should be readable on screen; report missing subtitles once, at 0.
-Use the measurements; they are exact. Report only what a strategist would ask to change, at most six notes. Give a confidence of 0.7 or more only when the problem is clear on one watch.`;
+Story notes: at most six.
+
+Then the performance, line by line through the transcript, listening:
+- delivery: a line read with the wrong emotion or intensity for the moment (calm where it should be urgent, positive where it should be worried), wrong stress or intonation, a robotic, flat or text-to-speech sound, an unwanted accent, lines rushed with no pauses, a voice-over that gets no moment to land;
+- acting: a face or body that shows no emotion, or the wrong one, at a dramatic moment; a reaction too casual for what just happened.
+Name the character and quote the line, and say what the moment needs. Performance notes: at most eight, each at the start of the line.
+
+Use the measurements; they are exact. Report only what a strategist would ask to change. Give a confidence of 0.7 or more only when the problem is clear on one watch.`;
 
 export async function judgeStory(watchCopy: string, summary: string, transcript: (Line & { speaker: string })[], measured: string[], usage: Usage): Promise<StoryResult> {
   const lines = transcript.map((l) => `${fmt(l.start)}-${fmt(l.end)} ${l.speaker}: ${l.line}`).join("\n");

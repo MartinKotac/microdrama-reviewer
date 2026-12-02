@@ -23,21 +23,33 @@ const Census = z.object({
 });
 export type CensusPerson = z.infer<typeof Census>["people"][number];
 
-export async function shotCensus(frame: Frame, usage: Usage): Promise<CensusPerson[]> {
+const BatchCensus = z.object({
+  frames: z.array(
+    z.object({
+      frame: z.number().describe("Frame number as given"),
+      people: Census.shape.people,
+    }),
+  ),
+});
+
+/** Locates the people in several frames in one call; boxes are per frame. */
+export async function batchCensus(frames: Frame[], usage: Usage): Promise<CensusPerson[][]> {
+  const content: ContentPart[] = [];
+  for (const [i, frame] of frames.entries()) content.push(text(`Frame ${i + 1}:`), jpeg(await readFile(frame.file)));
+  content.push(
+    text("For every frame, list every person whose face or upper body is clearly visible (skip tiny background extras). Boxes as [ymin, xmin, ymax, xmax] normalised to 0-1000 on that frame. Return one entry per frame, with an empty list when nobody is visible."),
+  );
   const result = await callStructured({
     model: MODELS.census,
     stage: "characters",
     usage,
-    schemaName: "shot_census",
-    schema: Census,
+    schemaName: "batch_census",
+    schema: BatchCensus,
     reasoning: "minimal",
     system: "You locate people in film frames precisely.",
-    content: [
-      jpeg(await readFile(frame.file)),
-      text("List every person whose face or upper body is clearly visible (skip tiny background extras). Boxes as [ymin, xmin, ymax, xmax] normalised to 0-1000."),
-    ],
+    content,
   });
-  return result.people;
+  return frames.map((_, i) => result.frames.find((f) => f.frame === i + 1)?.people ?? []);
 }
 
 export interface Appearance {

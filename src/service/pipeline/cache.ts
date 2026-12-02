@@ -9,6 +9,13 @@ import { Usage, type StageUsage } from "@/ai/usage";
  */
 export const PIPELINE_VERSION = "4";
 
+/** Per-stage versions: bump one when only that stage's prompt or logic changes, so the others stay cached. */
+export const STAGE_VERSIONS: Record<string, number> = {
+  watch: 2,
+  windows: 3,
+  story: 2,
+};
+
 export async function cached<T>(
   dir: string | null,
   stage: string,
@@ -17,7 +24,7 @@ export async function cached<T>(
   fn: (usage: Usage) => Promise<T>,
 ): Promise<T> {
   if (!dir) return fn(usage);
-  const hash = createHash("sha1").update(JSON.stringify([PIPELINE_VERSION, stage, key])).digest("hex").slice(0, 16);
+  const hash = createHash("sha1").update(JSON.stringify(stage in STAGE_VERSIONS ? [PIPELINE_VERSION, stage, STAGE_VERSIONS[stage], key] : [PIPELINE_VERSION, stage, key])).digest("hex").slice(0, 16);
   const file = path.join(dir, `${stage}-${hash}.json`);
   try {
     const hit = JSON.parse(await readFile(file, "utf8")) as { value: T; usage: Record<string, StageUsage> };

@@ -4,6 +4,8 @@ export const CATEGORIES = [
   "character_consistency",
   "continuity",
   "visual_defect",
+  "visual_storytelling",
+  "performance",
   "audio",
   "story",
   "other",
@@ -15,6 +17,8 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   character_consistency: "Character consistency",
   continuity: "Continuity",
   visual_defect: "Visual defect",
+  visual_storytelling: "Visual storytelling",
+  performance: "Performance",
   audio: "Audio",
   story: "Story",
   other: "Other",
@@ -42,6 +46,8 @@ export interface Candidate {
   confidence: number;
   source: string;
   shot: number;
+  /** For a judgement call: what the viewer fails to get, as the scanner argued it. */
+  why?: string;
   /** Optional region on the frame at `time`, 0-1000 normalized [ymin, xmin, ymax, xmax]. */
   box?: [number, number, number, number] | null;
   otherShot?: number | null;
@@ -69,8 +75,7 @@ export const STAGES = [
   { key: "evidence", label: "Extracting frames" },
   { key: "watch", label: "Watching and listening to the episode" },
   { key: "characters", label: "Checking characters across shots" },
-  { key: "continuity", label: "Checking continuity at each cut" },
-  { key: "defects", label: "Scanning every shot for defects" },
+  { key: "windows", label: "Reviewing the shots in sequence" },
   { key: "audio", label: "Measuring the audio" },
   { key: "story", label: "Judging the story and pacing" },
   { key: "verify", label: "Verifying every finding" },

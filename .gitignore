@@ -9,10 +9,8 @@ out/
 .env.*
 !.env.example
 
-# video files and pipeline output stay local (size and rights)
-examples/**/*.mp4
-examples/**/*.mov
-examples/**/*.webm
+# example episodes (internal material: videos, notes, bibles, cast) and pipeline output stay local
+examples/
 data/
 runs/
 
@@ -24,4 +22,3 @@ AI_Episode_Reviewer_Test_Task.pdf
 Thumbs.db
 .idea/
 .vscode/
-examples/**/notes.json

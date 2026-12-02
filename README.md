@@ -40,32 +40,31 @@ Each step names the file that does it.
 - Each shot is examined on its own from here on, and every note points to a real moment.
 
 **4. Evidence** (`src/service/pipeline/evidence.ts`)
-- For each shot: three full-resolution frames (start, middle, end, kept clear of the cuts), plus a 4 fps frame grid that shows what changes during the shot.
+- For each shot: three full-resolution frames (start, middle, end, kept clear of the cuts), the same three side by side as one strip, and a 4 fps frame grid that shows what changes during the shot.
 
 **5. Checks, in parallel.** Each has its own narrow prompt in `src/ai/agents/`.
 
 | Check | What it does | Files |
 |---|---|---|
-| Watch | The whole episode with sound: lip-sync, voices, anything that needs time to notice, and a timed transcript | `watch-agent.ts` |
-| Characters | 1. Find every person in each shot, with boxes. 2. Crop face and figure. 3. Group the crops into characters. 4. Lay each character's appearances side by side and compare face, hair, outfit, accessories and age. Look-alikes the grouping wasn't sure of are compared too. | `character-agent.ts`, `pipeline/characters.ts` |
-| Continuity | The last frame before every cut next to the first frame after it: props, set, lighting, time of day, positions | `continuity-agent.ts` |
-| Visual defects | Each shot's frames and grid against a checklist: hands, faces, eyes, morphing over time, things that appear or vanish, garbled on-screen text, rendering glitches | `defect-agent.ts` |
+| Watch | The whole episode with sound: lip-sync, voices, anything that needs time to notice, a timed transcript, and a summary of who is who | `watch-agent.ts` |
+| Shot sequences | Runs after Watch. One call per 8 consecutive shots (each window shares a shot with the next, so every cut is seen once): the strips, each shot's measured length, the dialogue over them and the summary. The model first reads every shot (size, faces visible or from behind, film or in-story camera, framing, whether it lands at its length, whether its purpose is clear), then writes notes on visual storytelling, visible performance, pacing, generation defects and continuity at each cut. Code turns the readings into notes a meter would write: runs of wide or faceless shots, cuts into in-story camera footage, shots too short to land. | `window-agent.ts`, `run-review.ts` |
+| Characters | 1. Find every person, eight shots per call, with boxes. 2. Crop face and figure. 3. Group the crops into characters. 4. Lay each character's appearances side by side and compare face, hair, outfit, accessories and age. Look-alikes the grouping wasn't sure of are compared too. | `character-agent.ts`, `pipeline/characters.ts` |
 | Audio | Code measures loudness (EBU R128) and silences, and flags dropouts, volume jumps at cuts, sound cut off at a cut, and spikes. A listening model hears a 6-second clip of each and decides whether it is a fault or intended (a dramatic pause, a music hit). | `pipeline/audio.ts`, `audio-agent.ts` |
-| Story and pacing | Code measures from the transcript and the cuts: time to the first line, stretches without dialogue, share of runtime with dialogue, speech rate, long shots. A model watches the episode with those numbers and answers a strategist checklist: hook in the first 3 s, slow stretches, missing or slow reactions, missing setup, a reveal spent too early, completeness, cliffhanger, missing subtitles. | `pipeline/pacing.ts`, `story-agent.ts` |
+| Story and pacing | Code measures from the transcript and the cuts: time to the first line, stretches without dialogue, share of runtime with dialogue, speech rate, long shots. A model watches the episode with those numbers and answers a strategist checklist: hook in the first 3 s, slow stretches, missing or slow reactions, missing setup, a reveal spent too early, completeness, cliffhanger, missing subtitles. Then it goes through the transcript line by line for performance: delivery (wrong emotion, intonation, a robotic or text-to-speech voice, no pauses) and acting. | `pipeline/pacing.ts`, `story-agent.ts` |
 
 **6. Verification, cheapest first** (`src/service/pipeline/run-review.ts`, `verify-agent.ts`)
 
-Scanners over-report, and false positives cost as much as misses, so no visual or lip-sync finding becomes a note unverified.
+Scanners over-report, and false positives cost as much as misses, so no objective finding (a defect, a continuity break, a character change, lip-sync) becomes a note unverified.
 - Code drops what can't be true. For example, two crops from the same shot are two people, not one character who changed.
 - A cheap vision model re-checks each remaining finding against its evidence: the shot's frames, zoomed crops of the region, and for something that changed, the frame from the earlier moment.
 - Verdicts below 0.8 confidence go to a stronger model with the same evidence. So do lip-sync and voice findings, which get a clip with sound.
 - Only verdicts of "real" with enough confidence are kept, and the verifier rewrites each note to say exactly what the evidence shows.
 
-Audio and story notes were already judged by their own stage and need enough confidence there.
+Judgement calls (visual storytelling, performance, pacing, story) are not sent to the verifier: a second model's taste settles them no better than the first's. Each must say what the viewer fails to get, and a confidence cutoff tuned on the strategists' examples (`SUBJECTIVE_MIN`) decides which stay. Audio notes were already judged by their own stage.
 
 **7. Merge** (`merge-agent.ts`)
-- The same problem found by two checks becomes one note.
-- Notes are sorted by time and saved as the result.
+- The same problem found by two checks at the same moment (within 3 s) becomes one note. A repeat later in the episode stays its own note, because a strategist writes it again each time.
+- The strongest notes are kept, about one per 2 s of runtime at most (`NOTE_EVERY_S`), critical before minor, then sorted by time.
 
 **8. Inspect** (`src/frontend/review/review-view.tsx`)
 - The notes are listed next to the player, with category filters.
@@ -85,7 +84,7 @@ All calls go through OpenRouter with JSON-schema structured output (`src/ai/open
 
 | Role | Default model | Why |
 |---|---|---|
-| Per-shot defects, cut comparisons | `openai/gpt-6.1-terra` | fine detail at low cost per call |
+| Shot sequences, character comparisons | `openai/gpt-6.1-terra` | fine detail across many images at low cost |
 | People and boxes, whole episode, audio, story | `google/gemini-3.8-flash` | reliable boxes; takes video with sound |
 | Verification, first pass | `openai/gpt-6-luna` | cheap vision; settles most findings |
 | Verification when unsure, clips with sound | `google/gemini-4-hydrogen` | stronger, and a different family from the scanner |
@@ -124,26 +123,27 @@ npm run review -- path/to/episode.mp4 --baseline   # the standard one-prompt app
 
 ## Measure accuracy
 
-Put each example episode in its own folder with the strategist's notes:
+The example episodes are the company's internal material, so they stay out of the repository: `examples/` is ignored. Put them there as they were shared (`<Series>/<Episode>/v1.mp4 … vN.mp4` and `notes.json`), and list the cuts to score in `examples/eval-set.json`:
 
-```
-examples/episode-1/episode.mp4
-examples/episode-1/notes.json     [{ "time": "0:12.5", "category": "continuity", "severity": "minor", "description": "..." }]
+```json
+{ "episodes": [
+  { "name": "series-a-01-v2", "dir": "Series A/Episode 01", "version": 2, "split": "tune",
+    "tags": ["vd", "vs", "vs", "..."] }
+] }
 ```
 
-A note about the whole episode (pacing, for example) can use `"time": "whole"`.
+Each entry is one cut with the notes the strategists left on it. `tags` holds one tag per note, in order: the category we would file it under (`vs` visual storytelling, `pf` performance, `st` story, `vd` visual defect, `cc` character, `co` continuity, `au` audio), or `x` for creative direction no reviewer could find in the video alone ("change the line to…"). The tags are written by hand, so scoring needs no extra model call.
 
 ```bash
-npm run eval                                   # every episode: this reviewer and the baseline
-npm run eval -- --mode pipeline --only episode-1
+npm run eval                                        # the tuning cuts: this reviewer and the baseline
+npm run eval -- --split holdout                     # the held-out cut, run once at the end
+npm run eval -- --mode pipeline --only series-a-01-v2
 ```
 
 A judge model matches our notes to the strategist's: the same problem within 2 seconds or in the same shot.
-- **What it prints:** the share of the strategist's notes found, the share of our notes that are false positives, timecode accuracy, and cost and time per review.
-- **What it writes to `runs/`:** a report listing every missed note and every false positive.
-- **Caching:** model results are cached per stage and model, so after changing one stage only that stage is paid for again.
-
-Videos and notes are not committed.
+- **What it prints:** the share of detectable strategist notes found, the share of all notes found, the share of our notes that are false positives, timecode accuracy, and cost and time per review.
+- **What it writes to `runs/`:** a report listing every missed note, every false positive and every valid extra.
+- **Caching:** model results are cached per stage, model and prompt version (`src/service/pipeline/cache.ts`), so after changing one stage only that stage is paid for again, and changing a cutoff or the note cap re-scores for the price of the judge.
 
 ## Configuration
 
@@ -154,8 +154,9 @@ Everything is an environment variable (see [.env.example](.env.example)). Only t
 | `FOXELLI_OPENROUTER_API_KEY` | (required) | OpenRouter key |
 | `MODEL_SCAN`, `MODEL_CENSUS`, `MODEL_WATCH`, `MODEL_STORY`, `MODEL_VERIFY`, `MODEL_VERIFY_STRONG`, `MODEL_MERGE`, `MODEL_JUDGE` | see Models | the model for each role |
 | `VERIFY_SURE` | 0.8 | below this, a verdict goes to the strong verifier |
-| `KEEP_MIN`, `STORY_MIN` | 0.6, 0.7 | confidence a note needs to be kept |
-| `MAX_UPLOAD_MB`, `MAX_DURATION_S` | 500, 180 | upload limits |
+| `KEEP_MIN`, `STORY_MIN`, `SUBJECTIVE_MIN` | 0.6, 0.7, 0.6 | confidence a verified note, a story note and a judgement call need to be kept |
+| `NOTE_EVERY_S` | 2 | at most one note per this many seconds of runtime |
+| `MAX_UPLOAD_MB`, `MAX_DURATION_S` | 500, 240 | upload limits |
 | `REVIEWS_PER_IP_PER_DAY`, `CONCURRENT_REVIEWS` | 10, 2 | load limits |
 | `MIN_CREDIT_USD` | 1 | uploads pause below this balance |
 | `DATA_DIR`, `RETENTION_DAYS` | `./data`, 3 | where reviews are stored, and for how long |

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { Shot } from "@/domain/review";
-import { extractFrame, frameGrid } from "@/media/ffmpeg";
+import { extractFrame, frameGrid, frameStrip } from "@/media/ffmpeg";
 import { mapLimit } from "@/service/pipeline/limit";
 import { windows } from "@/service/pipeline/shots";
 
@@ -14,6 +14,8 @@ export interface Frame {
 export interface ShotEvidence {
   shot: Shot;
   keyframes: Frame[];
+  /** The start, middle and end frames side by side, for looking at many shots in one call. */
+  strip: string;
   grids: { start: number; end: number; file: string; times: number[] }[];
 }
 
@@ -32,13 +34,15 @@ export async function extractEvidence(original: string, proxy: string, shots: Sh
       await extractFrame(original, time, file);
       keyframes.push({ time, file });
     }
+    const strip = path.join(dir, `shot-${id}-strip.jpg`);
+    await frameStrip(keyframes.map((k) => k.file), strip);
     const grids = [];
     for (const [i, window] of windows(shot).entries()) {
       const file = path.join(dir, `shot-${id}-grid-${i}.jpg`);
       const gridTimes = await frameGrid(proxy, window.start, window.end, file);
       grids.push({ ...window, file, times: gridTimes });
     }
-    return { shot, keyframes, grids };
+    return { shot, keyframes, strip, grids };
   });
 }
 

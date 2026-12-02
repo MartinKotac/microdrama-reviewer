@@ -15,7 +15,7 @@ const WatchResult = z.object({
       line: z.string(),
     }),
   ),
-  summary: z.string().describe("Two or three sentences: what happens in the episode"),
+  summary: z.string().describe("Who the characters are (by name if said, otherwise by appearance) and what happens, scene by scene, in four to eight sentences"),
   issues: z.array(
     CandidateSchema.extend({
       before: z
@@ -46,9 +46,11 @@ ${shotList}
 
 1. Transcribe every spoken line with start and end time and who says it.
 2. Summarise the episode.
-3. List the issues, focusing on what needs time and sound to notice (story is judged separately):
-   - audio: lines whose lip movement does not match, a voice that changes for the same character, missing or cut-off dialogue, music or effects that start or stop abruptly, volume jumps;
+3. List the issues that need time, motion and sound to notice (single shots and story are judged separately):
+   - performance (category performance): an expression, gesture or delivery that doesn't fit the line or the moment: too casual, too calm, no emotion, the wrong emotion, a reaction that is missing or flat; a voice that sounds robotic, flat or like text-to-speech; wrong stress or intonation on a line; an unwanted accent; lines rushed with no pauses, or a voice-over that gets no moment to land;
+   - audio (category audio): lip movement that does not match the line; a voice that changes for the same character; missing or cut-off dialogue; a voice-over or line too quiet to hear over music; music or effects that start or stop abruptly; volume jumps; a sound effect the action needs that is missing or too weak;
    - also any character, continuity or visual problem you clearly see.
+   For performance, name the character and the line, and say what the moment needs instead.
 Give each issue the time where it is most visible or audible. When something changed (a ring, an outfit, hair, a prop), give the time where it looks wrong and, as \`before\`, the time of an earlier moment that shows how it looked.`),
     ],
   });

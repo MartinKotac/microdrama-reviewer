@@ -56,8 +56,8 @@ export function UploadForm({ outOfCredit, maxMb, maxSeconds }: Props) {
     <main>
       {noCredit && <CreditNotice />}
       <p className="intro">
-        Upload an episode and get <strong>timecoded review notes</strong> on character consistency, continuity, visual
-        defects, audio and story. Click a note to jump to that moment. A review takes two to three minutes.
+        Upload an episode and get <strong>timecoded review notes</strong> on visual storytelling, performance, character
+        consistency, continuity, visual defects, audio and story. Click a note to jump to that moment. A review takes two to four minutes.
       </p>
       <label
         className={`drop${dragging ? " active" : ""}`}
@@ -106,7 +106,7 @@ export function UploadForm({ outOfCredit, maxMb, maxSeconds }: Props) {
 
       <section className="how" aria-label="How the review works">
         <div><b>Shots, not the whole video</b>Every cut is found first, so each shot is examined at full resolution and every note points to a real moment.</div>
-        <div><b>Side-by-side comparisons</b>Each character's appearances and the frames on both sides of every cut are compared directly, the way a strategist checks continuity.</div>
+        <div><b>Shots in sequence</b>Every eight shots are read together with their lengths and the dialogue, asking what each frame is for, the way a strategist watches the cut. Each character's appearances are compared side by side.</div>
         <div><b>Measured audio</b>Loudness, silences and cuts are measured, then listened to; lip-sync, voices and story are judged on the whole episode.</div>
         <div><b>A second reviewer</b>Every finding is re-checked against its evidence by a different model, and dropped if it doesn't hold up.</div>
       </section>

@@ -1,12 +1,11 @@
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { judgeReview, type Judgement, type Note } from "@/ai/agents/judge-agent";
 import { MODELS } from "@/ai/models";
 import { remainingCredit } from "@/ai/openrouter";
 import { Usage } from "@/ai/usage";
 import { formatTime, type Shot } from "@/domain/review";
-import { VIDEO_EXTENSIONS } from "@/service/config";
 import { runReview, type RunOutput } from "@/service/pipeline/run-review";
 
 const args = process.argv.slice(2);
@@ -22,17 +21,43 @@ const useCache = !args.includes("--no-cache");
 const EXAMPLES = path.resolve("examples");
 const RUNS = path.resolve("runs");
 
-interface StrategistNote {
-  time?: string | number | null;
-  category?: string;
-  severity?: string;
-  description: string;
+/**
+ * The eval set lives in examples/eval-set.json (local only: the episodes are internal material).
+ * Each entry points at one cut of an episode: <dir>/v<version>.mp4 and the notes the strategists
+ * left on that cut in <dir>/notes.json. Tags are ours, one per note in the same order: the category
+ * we would file it under, or "x" for creative direction no reviewer can find in the video alone.
+ */
+interface EvalEntry {
+  name: string;
+  dir: string;
+  version: number;
+  split: "tune" | "holdout";
+  tags: string[];
 }
+
+interface StrategistFile {
+  versions: { version: number; video: string; notes: { time: number; text: string }[] }[];
+}
+
+const TAGS: Record<string, string> = {
+  vs: "visual_storytelling",
+  pf: "performance",
+  st: "story",
+  vd: "visual_defect",
+  cc: "character_consistency",
+  co: "continuity",
+  au: "audio",
+  x: "creative",
+};
+
+const split = flag("--split") ?? "tune";
 
 interface Score {
   episode: string;
   mode: string;
   strategist: number;
+  detectable: number;
+  detectableFound: number;
   review: number;
   matched: number;
   validExtra: number;
@@ -47,28 +72,23 @@ interface Score {
   extras: { note: Note; reasoning: string }[];
 }
 
-function parseTime(value: string | number | null | undefined): number | null {
-  if (value == null || value === "whole") return null;
-  if (typeof value === "number") return value;
-  const parts = value.trim().split(":").map(Number);
-  return parts.reduce((total, part) => total * 60 + part, 0);
-}
-
 async function loadEpisodes() {
-  const names = (await readdir(EXAMPLES, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name);
+  const set = JSON.parse(await readFile(path.join(EXAMPLES, "eval-set.json"), "utf8")) as { episodes: EvalEntry[] };
   const episodes = [];
-  for (const name of names.sort()) {
-    if (only && !only.includes(name)) continue;
-    const dir = path.join(EXAMPLES, name);
-    const files = await readdir(dir);
-    const videoFile = files.find((f) => VIDEO_EXTENSIONS.includes(path.extname(f).toLowerCase()));
-    if (!videoFile || !files.includes("notes.json")) {
-      console.warn(`skipping ${name}: needs a video file and notes.json`);
-      continue;
-    }
-    const raw = JSON.parse(await readFile(path.join(dir, "notes.json"), "utf8")) as StrategistNote[];
-    const notes: Note[] = raw.map((n, i) => ({ id: `s${i + 1}`, time: parseTime(n.time), category: n.category ?? "unknown", description: n.description }));
-    episodes.push({ name, video: path.join(dir, videoFile), notes });
+  for (const entry of set.episodes) {
+    if (only ? !only.includes(entry.name) : split !== "all" && entry.split !== split) continue;
+    const dir = path.join(EXAMPLES, entry.dir);
+    const file = JSON.parse(await readFile(path.join(dir, "notes.json"), "utf8")) as StrategistFile;
+    const version = file.versions.find((v) => v.version === entry.version);
+    if (!version) throw new Error(`${entry.name}: no version ${entry.version} in notes.json`);
+    if (version.notes.length !== entry.tags.length) throw new Error(`${entry.name}: ${version.notes.length} notes but ${entry.tags.length} tags`);
+    const notes: Note[] = version.notes.map((n, i) => ({
+      id: `s${i + 1}`,
+      time: n.time,
+      category: TAGS[entry.tags[i]] ?? "unknown",
+      description: n.text.replace(/\s+/g, " ").trim(),
+    }));
+    episodes.push({ name: entry.name, video: path.join(dir, version.video), notes });
   }
   return episodes;
 }
@@ -113,10 +133,13 @@ function score(episode: string, mode: string, strategist: Note[], output: RunOut
     if (matchedStrategist.has(n.id)) entry.found++;
   }
 
+  const detectable = strategist.filter((n) => n.category !== "creative");
   return {
     episode,
     mode,
     strategist: strategist.length,
+    detectable: detectable.length,
+    detectableFound: detectable.filter((n) => matchedStrategist.has(n.id)).length,
     review: review.length,
     matched: matchedStrategist.size,
     validExtra: extras.length,
@@ -139,15 +162,15 @@ function report(scores: Score[], judgeCost: number): string {
   const lines: string[] = [];
   lines.push(`# Evaluation ${new Date().toISOString()}`, "");
   lines.push(`Models: ${Object.entries(MODELS).map(([k, v]) => `${k}=${v}`).join(", ")}`, "");
-  lines.push("| Episode | Mode | Found | False positives | Valid extras | Timecodes | Cost | Time |", "|---|---|---|---|---|---|---|---|");
+  lines.push("| Episode | Mode | Found (detectable) | Found (all) | False positives | Valid extras | Timecodes | Cost | Time |", "|---|---|---|---|---|---|---|---|---|");
   for (const s of scores) {
-    lines.push(`| ${s.episode} | ${s.mode} | ${s.matched}/${s.strategist} (${pct(s.matched, s.strategist)}) | ${s.falsePositive}/${s.review} (${pct(s.falsePositive, s.review)}) | ${s.validExtra} | ${pct(s.timecodeOk, s.timed)} | $${s.costUsd.toFixed(3)} | ${s.seconds.toFixed(0)} s |`);
+    lines.push(`| ${s.episode} | ${s.mode} | ${s.detectableFound}/${s.detectable} (${pct(s.detectableFound, s.detectable)}) | ${s.matched}/${s.strategist} (${pct(s.matched, s.strategist)}) | ${s.falsePositive}/${s.review} (${pct(s.falsePositive, s.review)}) | ${s.validExtra} | ${pct(s.timecodeOk, s.timed)} | $${s.costUsd.toFixed(3)} | ${s.seconds.toFixed(0)} s |`);
   }
   for (const mode of modes) {
     const own = scores.filter((s) => s.mode === mode);
     if (!own.length) continue;
     const sum = (key: keyof Score) => own.reduce((t, s) => t + (s[key] as number), 0);
-    lines.push(`| **all** | **${mode}** | **${sum("matched")}/${sum("strategist")} (${pct(sum("matched"), sum("strategist"))})** | **${sum("falsePositive")}/${sum("review")} (${pct(sum("falsePositive"), sum("review"))})** | ${sum("validExtra")} | ${pct(sum("timecodeOk"), sum("timed"))} | $${(sum("costUsd") / own.length).toFixed(3)} avg | ${(sum("seconds") / own.length).toFixed(0)} s avg |`);
+    lines.push(`| **all** | **${mode}** | **${sum("detectableFound")}/${sum("detectable")} (${pct(sum("detectableFound"), sum("detectable"))})** | ${sum("matched")}/${sum("strategist")} (${pct(sum("matched"), sum("strategist"))}) | **${sum("falsePositive")}/${sum("review")} (${pct(sum("falsePositive"), sum("review"))})** | ${sum("validExtra")} | ${pct(sum("timecodeOk"), sum("timed"))} | $${(sum("costUsd") / own.length).toFixed(3)} avg | ${(sum("seconds") / own.length).toFixed(0)} s avg |`);
   }
   lines.push("", `Judge cost: $${judgeCost.toFixed(3)}`, "");
 
@@ -163,7 +186,7 @@ function report(scores: Score[], judgeCost: number): string {
 
 const episodes = existsSync(EXAMPLES) ? await loadEpisodes() : [];
 if (!episodes.length) {
-  console.error("No episodes in examples/. Each needs a video file and notes.json.");
+  console.error("No episodes selected. Check examples/eval-set.json, --split (tune, holdout, all) and --only.");
   process.exit(1);
 }
 
@@ -183,7 +206,7 @@ for (const episode of episodes) {
     const s = score(episode.name, mode, episode.notes, output, judgement, seconds);
     scores.push(s);
     await writeFile(path.join(workDir, "last-run.json"), JSON.stringify({ issues: output.issues, trace: output.trace, cast: output.cast, judgement, usage: output.usage.toJSON(), incomplete: output.incomplete }, null, 2));
-    console.log(`found ${s.matched}/${s.strategist}, false positives ${s.falsePositive}/${s.review}, $${s.costUsd.toFixed(3)}${output.incomplete.length ? `, incomplete: ${output.incomplete.join("; ")}` : ""}`);
+    console.log(`found ${s.detectableFound}/${s.detectable} detectable (${s.matched}/${s.strategist} all), false positives ${s.falsePositive}/${s.review}, $${s.costUsd.toFixed(3)}${output.incomplete.length ? `, incomplete: ${output.incomplete.join("; ")}` : ""}`);
   }
 }
 

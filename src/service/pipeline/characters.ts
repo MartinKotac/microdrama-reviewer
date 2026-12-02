@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import { compareAppearances, groupCharacters, shotCensus, type Appearance } from "@/ai/agents/character-agent";
+import { batchCensus, compareAppearances, groupCharacters, type Appearance } from "@/ai/agents/character-agent";
 import { clamp01, normalizeBox } from "@/ai/agents/shared";
 import { OutOfCreditError } from "@/ai/openrouter";
 import type { Usage } from "@/ai/usage";
@@ -9,8 +9,9 @@ import { cropRegion, imageSize } from "@/media/ffmpeg";
 import type { ShotEvidence } from "@/service/pipeline/evidence";
 import { mapSettled } from "@/service/pipeline/limit";
 
-const MAX_APPEARANCES_PER_CHARACTER = 12;
+const MAX_APPEARANCES_PER_CHARACTER = 8;
 const MAX_DOUBTFUL_PAIRS = 3;
+const CENSUS_BATCH = 8;
 
 export async function checkCharacters(
   evidence: ShotEvidence[],
@@ -21,43 +22,47 @@ export async function checkCharacters(
   await mkdir(dir, { recursive: true });
   const fatal = (e: unknown) => e instanceof OutOfCreditError;
 
+  const batches: ShotEvidence[][] = [];
+  for (let i = 0; i < evidence.length; i += CENSUS_BATCH) batches.push(evidence.slice(i, i + CENSUS_BATCH));
   const census = await mapSettled(
-    evidence,
-    6,
-    async (ev) => {
-      const frame = ev.keyframes[1];
-      const people = await shotCensus(frame, usage);
-      const size = await imageSize(frame.file);
+    batches,
+    4,
+    async (batch) => {
+      const people = await batchCensus(batch.map((ev) => ev.keyframes[1]), usage);
       const found: Appearance[] = [];
-      for (const [i, person] of people.entries()) {
-        const personBox = normalizeBox(person.personBox);
-        if (!personBox) continue;
-        const id = `S${ev.shot.index + 1}P${i + 1}`;
-        const personCrop = path.join(dir, `${id}-person.jpg`);
-        await cropRegion(frame.file, personBox, size, personCrop, 0.05);
-        const faceBox = normalizeBox(person.faceBox);
-        let faceCrop: string | null = null;
-        if (faceBox) {
-          faceCrop = path.join(dir, `${id}-face.jpg`);
-          await cropRegion(frame.file, faceBox, size, faceCrop, 0.35);
+      for (const [b, ev] of batch.entries()) {
+        const frame = ev.keyframes[1];
+        const size = await imageSize(frame.file);
+        for (const [i, person] of people[b].entries()) {
+          const personBox = normalizeBox(person.personBox);
+          if (!personBox) continue;
+          const id = `S${ev.shot.index + 1}P${i + 1}`;
+          const personCrop = path.join(dir, `${id}-person.jpg`);
+          await cropRegion(frame.file, personBox, size, personCrop, 0.05);
+          const faceBox = normalizeBox(person.faceBox);
+          let faceCrop: string | null = null;
+          if (faceBox) {
+            faceCrop = path.join(dir, `${id}-face.jpg`);
+            await cropRegion(frame.file, faceBox, size, faceCrop, 0.35);
+          }
+          found.push({
+            id,
+            shot: ev.shot.index,
+            time: frame.time,
+            description: `${person.description}; hair: ${person.hair}; outfit: ${person.outfit}; age: ${person.apparentAge}`,
+            personCrop,
+            faceCrop,
+          });
         }
-        found.push({
-          id,
-          shot: ev.shot.index,
-          time: frame.time,
-          description: `${person.description}; hair: ${person.hair}; outfit: ${person.outfit}; age: ${person.apparentAge}`,
-          personCrop,
-          faceCrop,
-        });
       }
       return found;
     },
     fatal,
     signal,
   );
-  if (evidence.length && census.errors.length === evidence.length) throw new Error(`Census failed: ${census.errors[0]}`);
+  if (batches.length && census.errors.length === batches.length) throw new Error(`Census failed: ${census.errors[0]}`);
   const appearances = census.results.flatMap((r) => r ?? []);
-  const partial = census.errors.length ? [`census: ${census.errors.length} of ${evidence.length} calls failed`] : [];
+  const partial = census.errors.length ? [`census: ${census.errors.length} of ${batches.length} calls failed`] : [];
   if (appearances.length < 2) return { candidates: [], errors: partial, cast: [] };
 
   const registry = await groupCharacters(appearances, usage);
