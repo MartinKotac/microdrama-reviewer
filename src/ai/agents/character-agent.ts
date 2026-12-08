@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MODELS } from "@/ai/models";
 import { callStructured, jpeg, text, type ContentPart } from "@/ai/openrouter";
 import type { Usage } from "@/ai/usage";
-import { STRATEGIST_GUIDE, fmt } from "@/ai/agents/shared";
+import { SEVERITY_HINT, STRATEGIST_GUIDE, fmt } from "@/ai/agents/shared";
 import type { Frame } from "@/service/pipeline/evidence";
 import { Severity } from "@/domain/review";
 
@@ -32,7 +32,6 @@ const BatchCensus = z.object({
   ),
 });
 
-/** Locates the people in several frames in one call; boxes are per frame. */
 export async function batchCensus(frames: Frame[], usage: Usage): Promise<CensusPerson[][]> {
   const content: ContentPart[] = [];
   for (const [i, frame] of frames.entries()) content.push(text(`Frame ${i + 1}:`), jpeg(await readFile(frame.file)));
@@ -120,7 +119,7 @@ const Comparison = z.object({
       comparedTo: z.string().describe("Id of the earlier appearance it contradicts"),
       aspect: z.enum(["face", "hair", "outfit", "age", "makeup", "accessories", "body"]),
       description: z.string().describe("One sentence, strategist style, naming the character and what changed"),
-      severity: Severity,
+      severity: Severity.describe(SEVERITY_HINT),
       confidence: z.number(),
     }),
   ),

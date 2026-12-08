@@ -1,6 +1,14 @@
 # Microdrama Reviewer
 
-An AI first pass on microdrama episodes. Upload an episode as a video file. The reviewer returns a list of issues, each with a **timecode, category, one-sentence description and severity (critical or minor)**, shown next to the video. Selecting an issue takes the player to that moment.
+An AI first pass on microdrama episodes. Upload an episode as a video file. The reviewer returns a list of issues, each with a **timecode, category, one-sentence description and severity**, shown next to the video. Selecting an issue takes the player to that moment.
+
+Severity says what the editor does with a note, and the list can be filtered by it:
+
+| Severity | Meaning |
+|---|---|
+| **Critical** | Absolutely needs an edit: the viewer can't follow the scene, a visible defect, a voice you can't hear or that sounds robotic. |
+| **Needs human** | A person should decide: a matter of taste or direction, or something the reviewer can't settle from the video. |
+| **Skippable** | Real, but barely affects quality: polish an editor can skip. |
 
 - **Live:** https://foxelli.spoj.app
 
@@ -31,8 +39,8 @@ Each step names the file that does it.
 - Two reviews run at a time and the rest wait in a queue. The page polls `GET /api/reviews/[id]` and shows each stage as it runs.
 
 **2. Prepare** (`src/media/ffmpeg.ts`)
-- ffmpeg makes a constant-25 fps copy of the episode. Every timecode is measured on it, so ffmpeg, the models and the player agree to the frame.
-- The player streams this same copy. A smaller copy with sound is made for the model that watches the whole episode.
+- One ffmpeg pass decodes the upload once and writes three things: a constant-25 fps copy, a smaller copy with sound for the model that watches the whole episode, and the scene scores the cuts are found from. Decoding a 1440p upload is most of the work, so it is done once.
+- Every timecode is measured on the 25 fps copy, so ffmpeg, the models and the player agree to the frame. The player streams this same copy.
 
 **3. Shots** (`src/service/pipeline/shots.ts`)
 - ffmpeg scores how much each frame differs from the previous one.
@@ -40,7 +48,9 @@ Each step names the file that does it.
 - Each shot is examined on its own from here on, and every note points to a real moment.
 
 **4. Evidence** (`src/service/pipeline/evidence.ts`)
-- For each shot: three full-resolution frames (start, middle, end, kept clear of the cuts), the same three side by side as one strip, and a 4 fps frame grid that shows what changes during the shot.
+- For each shot: three frames (start, middle, end, kept clear of the cuts) and the same three side by side as one strip. All frames come out of the 25 fps copy in one pass instead of one seek per frame.
+- The verifier also gets a 4 fps frame grid that shows what changes during a shot. Grids are made only for the shots that have a finding.
+- Evidence is extracted while the whole-episode model is already watching: that model needs only the small copy and the cuts.
 
 **5. Checks, in parallel.** Each has its own narrow prompt in `src/ai/agents/`.
 
@@ -61,14 +71,21 @@ Scanners over-report, and false positives cost as much as misses, so no objectiv
 - Verdicts below 0.8 confidence go to a stronger model with the same evidence. So do lip-sync and voice findings, which get a clip with sound.
 - Only verdicts of "real" with enough confidence are kept, and the verifier rewrites each note to say exactly what the evidence shows.
 
+- Verification starts per source as soon as that source is done: the character findings are checked while the shot sequences are still being reviewed.
+
 Judgement calls (visual storytelling, performance, pacing, story) are not sent to the verifier: a second model's taste settles them no better than the first's. Each must say what the viewer fails to get, and a confidence cutoff tuned on the strategists' examples (`SUBJECTIVE_MIN`) decides which stay. Audio notes were already judged by their own stage.
+
+**Severity.** Every model picks one of the three severities from the same definition (`STRATEGIST_GUIDE` in `src/ai/agents/shared.ts`). Code then applies three rules (`run-review.ts`):
+- Critical needs strong evidence: a verifier's confidence of at least 0.8 for a defect, or the scanner's own 0.8 for a judgement call (`CRITICAL_MIN`). Anything weaker becomes Needs human.
+- A defect the verifier is sure of is either worth an edit or not: Critical or Skippable. When the verifier can't choose, the scanner's call decides.
+- Judgement calls a little under the keep cutoff (from `NEEDS_HUMAN_MIN` up to `SUBJECTIVE_MIN`) are no longer dropped: they are kept as Needs human. So are the notes code writes from the shot readings and the line labels, because a meter flagged them and a person should judge them.
 
 **7. Merge** (`merge-agent.ts`)
 - The same problem found by two checks at the same moment (within 3 s) becomes one note. A repeat later in the episode stays its own note, because a strategist writes it again each time.
-- The strongest notes are kept, about one per 2 s of runtime at most (`NOTE_EVERY_S`), critical before minor, then sorted by time.
+- The strongest notes are kept, about one per 2 s of runtime at most (`NOTE_EVERY_S`), critical first and skippable last, then sorted by time.
 
 **8. Inspect** (`src/frontend/review/review-view.tsx`)
-- The notes are listed next to the player, with category filters.
+- The notes are listed next to the player, with filters for severity and category that combine.
 - Clicking a note seeks the player, and the note at the current time is highlighted.
 - The player streams the video with HTTP range requests (`src/app/api/reviews/[id]/video/route.ts`).
 
@@ -143,6 +160,8 @@ npm run eval -- --mode pipeline --only series-a-01-v2
 
 A judge model matches our notes to the strategist's: the same problem within 2 seconds or in the same shot.
 - **What it prints:** the share of detectable strategist notes found, the share of all notes found, the share of our notes that are false positives, timecode accuracy, and cost and time per review.
+- **Severity:** `eval-set.json` can hold a hand label per note (`"severity": ["c", "h", "s", …]` for critical, needs human, skippable). The report shows how often our severity matches the label on matched notes, critical precision and recall, and the false positives per severity.
+- **Time:** when each stage finished, and how long each stage waited on models.
 - **What it writes to `runs/`:** a report listing every missed note, every false positive and every valid extra.
 - **Caching:** model results are cached per stage, model and prompt version (`src/service/pipeline/cache.ts`), so after changing one stage only that stage is paid for again, and changing a cutoff or the note cap re-scores for the price of the judge.
 
@@ -156,6 +175,8 @@ Everything is an environment variable (see [.env.example](.env.example)). Only t
 | `MODEL_SCAN`, `MODEL_CENSUS`, `MODEL_WATCH`, `MODEL_STORY`, `MODEL_VERIFY`, `MODEL_VERIFY_STRONG`, `MODEL_MERGE`, `MODEL_JUDGE` | see Models | the model for each role |
 | `VERIFY_SURE` | 0.8 | below this, a verdict goes to the strong verifier |
 | `KEEP_MIN`, `STORY_MIN`, `SUBJECTIVE_MIN` | 0.6, 0.7, 0.6 | confidence a verified note, a story note and a judgement call need to be kept |
+| `NEEDS_HUMAN_MIN` | 0.5 | judgement calls from here up to `SUBJECTIVE_MIN` are kept as Needs human |
+| `CRITICAL_MIN` | 0.8 | confidence a judgement call needs to stay Critical |
 | `NOTE_EVERY_S` | 2 | at most one note per this many seconds of runtime |
 | `MAX_UPLOAD_MB`, `MAX_DURATION_S` | 500, 240 | upload limits |
 | `REVIEWS_PER_IP_PER_DAY`, `CONCURRENT_REVIEWS` | 10, 2 | load limits |

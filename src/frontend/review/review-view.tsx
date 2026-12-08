@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CATEGORY_LABEL, STAGES, formatTime, type Category, type Issue, type ReviewResult, type ReviewStatus } from "@/domain/review";
+import { CATEGORY_LABEL, SHOWN_SEVERITY_LABEL, STAGES, formatTime, severityLevels, type Category, type Issue, type ReviewResult, type ReviewStatus, type ShownSeverity } from "@/domain/review";
 import { CreditNotice } from "@/frontend/shared/credit-notice";
 
 interface ReviewResponse {
@@ -14,6 +14,7 @@ export function ReviewView({ id }: { id: string }) {
   const [data, setData] = useState<ReviewResponse | null>(null);
   const [missing, setMissing] = useState(false);
   const [filter, setFilter] = useState<Category | "all">("all");
+  const [severity, setSeverity] = useState<ShownSeverity | "all">("all");
   const [current, setCurrent] = useState(0);
   const video = useRef<HTMLVideoElement>(null);
 
@@ -41,11 +42,14 @@ export function ReviewView({ id }: { id: string }) {
     };
   }, [id]);
 
-  const issues = useMemo(() => data?.result?.issues ?? [], [data]);
-  const visible = filter === "all" ? issues : issues.filter((i) => i.category === filter);
+  const issues = useMemo(() => (data?.result?.issues ?? []) as (Omit<Issue, "severity"> & { severity: ShownSeverity })[], [data]);
+  const levels = useMemo(() => severityLevels(issues.map((i) => i.severity)), [issues]);
+  const ofSeverity = severity === "all" ? issues : issues.filter((i) => i.severity === severity);
+  const visible = filter === "all" ? ofSeverity : ofSeverity.filter((i) => i.category === filter);
   const categories = useMemo(() => [...new Set(issues.map((i) => i.category))], [issues]);
+  const count = (s: ShownSeverity) => issues.filter((i) => i.severity === s).length;
   const active = useMemo(() => {
-    let match: Issue | null = null;
+    let match: { id: string } | null = null;
     for (const issue of issues) if (issue.time <= current + 0.05 && current - issue.time < 2.5) match = issue;
     return match?.id ?? null;
   }, [issues, current]);
@@ -92,29 +96,40 @@ export function ReviewView({ id }: { id: string }) {
             <>
               <h2 style={{ margin: "0 0 10px", fontSize: 18 }}>
                 {issues.length} {issues.length === 1 ? "note" : "notes"}
-                <span className="muted" style={{ fontWeight: 400, fontSize: 14 }}> · {issues.filter((i) => i.severity === "critical").length} critical</span>
+                <span className="muted" style={{ fontWeight: 400, fontSize: 14 }}>{levels.map((s) => ` · ${count(s)} ${SHOWN_SEVERITY_LABEL[s].toLowerCase()}`).join("")}</span>
               </h2>
               {result.incomplete.length > 0 && (
                 <p className="muted" style={{ fontSize: 13 }}>Some checks did not complete, so this review may miss issues: {result.incomplete.join("; ")}.</p>
               )}
+              {issues.length > 0 && (
+                <div className="filters" role="group" aria-label="Filter by severity">
+                  <button className="chip" aria-pressed={severity === "all"} onClick={() => setSeverity("all")}>All severities</button>
+                  {levels.map((s) => (
+                    <button key={s} className={`chip sev-chip ${s}`} aria-pressed={severity === s} disabled={count(s) === 0} onClick={() => setSeverity(s)}>
+                      {SHOWN_SEVERITY_LABEL[s]} ({count(s)})
+                    </button>
+                  ))}
+                </div>
+              )}
               {categories.length > 1 && (
                 <div className="filters" role="group" aria-label="Filter by category">
-                  <button className="chip" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>All</button>
+                  <button className="chip" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>All categories</button>
                   {categories.map((c) => (
                     <button key={c} className="chip" aria-pressed={filter === c} onClick={() => setFilter(c)}>
-                      {CATEGORY_LABEL[c]} ({issues.filter((i) => i.category === c).length})
+                      {CATEGORY_LABEL[c]} ({ofSeverity.filter((i) => i.category === c).length})
                     </button>
                   ))}
                 </div>
               )}
               {issues.length === 0 && <p className="muted">No issues found that held up on verification.</p>}
+              {issues.length > 0 && visible.length === 0 && <p className="muted">No notes match these filters.</p>}
               <ol className="notes">
                 {visible.map((issue) => (
                   <li key={issue.id}>
                     <button className={`note${active === issue.id ? " active" : ""}`} onClick={() => seek(issue.time)}>
                       <span className="time">{formatTime(issue.time)}</span>
                       <span className="meta">
-                        <span className={`sev ${issue.severity}`}>{issue.severity}</span>
+                        <span className={`sev ${issue.severity}`}>{SHOWN_SEVERITY_LABEL[issue.severity] ?? issue.severity}</span>
                         {CATEGORY_LABEL[issue.category]}
                       </span>
                       <p>{issue.description}</p>
@@ -150,7 +165,7 @@ function Progress({ status, queuePosition }: { status: ReviewStatus; queuePositi
       {status.messages.map((m, i) => (
         <p key={i} className={status.state === "failed" ? "error" : "muted"} style={{ margin: "10px 0 0", fontSize: 14 }}>{m}</p>
       ))}
-      {status.state === "running" && <p className="muted" style={{ margin: "12px 0 0", fontSize: 13 }}>Usually two to three minutes. You can leave this page open or come back to this link.</p>}
+      {status.state === "running" && <p className="muted" style={{ margin: "12px 0 0", fontSize: 13 }}>Usually a few minutes. You can leave this page open or come back to this link.</p>}
       {status.state === "failed" && <p style={{ marginTop: 12 }}><a href="/">Upload an episode</a></p>}
     </div>
   );

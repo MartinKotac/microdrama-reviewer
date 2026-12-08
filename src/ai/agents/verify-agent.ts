@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MODELS } from "@/ai/models";
 import { callStructured, jpeg, mp4, text, type ContentPart } from "@/ai/openrouter";
 import type { Usage } from "@/ai/usage";
-import { STRATEGIST_GUIDE, fmt } from "@/ai/agents/shared";
+import { SEVERITY_HINT, STRATEGIST_GUIDE, fmt } from "@/ai/agents/shared";
 import { CATEGORY_LABEL, Severity, type Candidate } from "@/domain/review";
 
 const Verdicts = z.object({
@@ -13,7 +13,7 @@ const Verdicts = z.object({
       verdict: z.enum(["real", "not_real", "not_worth_fixing"]),
       reasoning: z.string().describe("One sentence: what you see in the evidence that decides it"),
       confidence: z.number().describe("0 to 1: how sure you are of the verdict"),
-      severity: Severity,
+      severity: Severity.describe(SEVERITY_HINT),
       time: z.number().describe("Best time in seconds for the note; keep the candidate's time unless the evidence shows a better one"),
       description: z.string().describe("Final note: one sentence, strategist style, corrected to what the evidence shows"),
     }),

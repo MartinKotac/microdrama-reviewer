@@ -3,12 +3,11 @@ import { z } from "zod";
 import { MODELS } from "@/ai/models";
 import { callStructured, mp4, text } from "@/ai/openrouter";
 import type { Usage } from "@/ai/usage";
-import { STRATEGIST_GUIDE, fmt } from "@/ai/agents/shared";
+import { SEVERITY_HINT, STRATEGIST_GUIDE, fmt } from "@/ai/agents/shared";
 import { Severity } from "@/domain/review";
 import type { Line } from "@/service/pipeline/pacing";
 
 export const STORY_ASPECTS = ["hook", "pacing", "reactions", "setup", "reveal", "completeness", "ending", "delivery", "acting"] as const;
-/** Aspects that are notes on the performance rather than the story. */
 export const PERFORMANCE_ASPECTS: readonly string[] = ["delivery", "acting"];
 
 const StoryResult = z.object({
@@ -16,7 +15,7 @@ const StoryResult = z.object({
     z.object({
       aspect: z.enum(STORY_ASPECTS),
       time: z.number().describe("Seconds of the moment the note concerns: the start of the slow stretch, the reveal, the missing reaction; 0 for the opening"),
-      severity: Severity,
+      severity: Severity.describe(SEVERITY_HINT),
       description: z.string().describe("One sentence a writer or editor can act on"),
       confidence: z.number().describe("0 to 1: how sure you are a strategist would ask for this change"),
     }),

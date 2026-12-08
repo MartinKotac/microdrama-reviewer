@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { access, rm } from "node:fs/promises";
+import { access, readdir, rm } from "node:fs/promises";
+import path from "node:path";
 import type { VideoInfo } from "@/domain/review";
 
 interface RunResult {
@@ -66,48 +67,68 @@ export async function probe(file: string): Promise<VideoInfo> {
 const scaleShort = (short: number) =>
   `scale='if(gt(iw,ih),-2,min(${short},iw))':'if(gt(iw,ih),min(${short},ih),-2)'`;
 
+export const PROXY_FPS = 25;
+
 /**
- * The copy every stage and the player use: constant 25 fps, so a time in seconds means the same
- * frame in ffmpeg, in the model's evidence and in the browser. AI video often has a variable
- * frame rate, which would otherwise shift timecodes.
+ * Decoding the upload is most of the work, so one pass writes the proxy, the watch copy and the scene
+ * scores. The proxy is constant 25 fps: AI video often has a variable frame rate, which would make a
+ * time mean different frames in ffmpeg, in the models' evidence and in the player.
  */
-export async function makeProxy(src: string, dst: string, hasAudio: boolean) {
-  await run("ffmpeg", [
-    "-i", src,
-    "-vf", `${scaleShort(720)},fps=25`,
-    "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
-    ...(hasAudio ? ["-c:a", "aac", "-b:a", "128k", "-ac", "2"] : ["-an"]),
-    "-movflags", "+faststart",
-    dst,
-  ]);
-}
-
-export async function makeWatchCopy(proxy: string, dst: string, hasAudio: boolean) {
-  await run("ffmpeg", [
-    "-i", proxy,
-    "-vf", `${scaleShort(480)},fps=10`,
-    "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-pix_fmt", "yuv420p",
-    ...(hasAudio ? ["-c:a", "aac", "-b:a", "64k", "-ac", "1"] : ["-an"]),
-    "-movflags", "+faststart",
-    dst,
-  ]);
-}
-
-export async function sceneScores(proxy: string): Promise<{ time: number; score: number }[]> {
+export async function prepareCopies(src: string, out: { proxy: string; watch: string }, hasAudio: boolean): Promise<string> {
   const { stdout } = await run("ffmpeg", [
-    "-i", proxy, "-an",
-    "-vf", "scale=192:-2,select='gte(scene\\,0)',metadata=print:file=-",
-    "-f", "null", "-",
-  ]);
+    "-i", src,
+    "-filter_complex",
+    `[0:v]${scaleShort(720)},fps=${PROXY_FPS},split=3[proxy][watch][scenes];` +
+      `[watch]${scaleShort(480)},fps=10[small];` +
+      `[scenes]scale=192:-2,select='gte(scene\\,0)',metadata=print:file=-[scored]`,
+    "-map", "[proxy]", ...(hasAudio ? ["-map", "0:a:0?"] : []),
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+    ...(hasAudio ? ["-c:a", "aac", "-b:a", "128k", "-ac", "2"] : []),
+    "-movflags", "+faststart",
+    out.proxy,
+    "-map", "[small]", ...(hasAudio ? ["-map", "0:a:0?"] : []),
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-pix_fmt", "yuv420p",
+    ...(hasAudio ? ["-c:a", "aac", "-b:a", "64k", "-ac", "1"] : []),
+    "-movflags", "+faststart",
+    out.watch,
+    "-map", "[scored]", "-f", "null", "-",
+  ], 600_000);
+  return stdout;
+}
+
+export function parseSceneScores(text: string): { time: number; score: number }[] {
   const scores: { time: number; score: number }[] = [];
   let time = 0;
-  for (const line of stdout.split(/\r?\n/)) {
+  for (const line of text.split(/\r?\n/)) {
     const pts = line.match(/pts_time:([\d.]+)/);
     if (pts) time = Number(pts[1]);
     const score = line.match(/lavfi\.scene_score=([\d.]+)/);
     if (score) scores.push({ time, score: Number(score[1]) });
   }
   return scores;
+}
+
+/** One file per requested time, at the nearest proxy frame. */
+export async function extractFrames(proxy: string, times: number[], duration: number, dir: string, prefix: string): Promise<{ time: number; file: string }[]> {
+  const last = Math.max(0, Math.floor(duration * PROXY_FPS) - 1);
+  const frameOf = (t: number) => Math.min(last, Math.max(0, Math.round(t * PROXY_FPS)));
+  const numbers = [...new Set(times.map(frameOf))].sort((a, b) => a - b);
+  const fileOf = (i: number) => path.join(dir, `${prefix}-${String(i + 1).padStart(4, "0")}.jpg`);
+  // Files left from an earlier run in the same folder would pass the check below as frames of this one.
+  await Promise.all((await readdir(dir)).filter((f) => f.startsWith(`${prefix}-`)).map((f) => rm(path.join(dir, f), { force: true })));
+  await run("ffmpeg", [
+    "-i", proxy, "-an",
+    "-vf", `select='${numbers.map((n) => `eq(n\\,${n})`).join("+")}'`,
+    "-fps_mode", "passthrough", "-q:v", "3",
+    path.join(dir, `${prefix}-%04d.jpg`),
+  ], 600_000);
+  const written = await Promise.all(numbers.map((_, i) => access(fileOf(i)).then(() => true, () => false)));
+  if (written.some((ok) => !ok)) {
+    // The frames come out numbered in order, so a missing one would shift every later frame: fall back to one seek per frame.
+    for (const [i, n] of numbers.entries()) await extractFrame(proxy, n / PROXY_FPS, fileOf(i));
+  }
+  const byNumber = new Map(numbers.map((n, i) => [n, fileOf(i)]));
+  return times.map((t) => ({ time: frameOf(t) / PROXY_FPS, file: byNumber.get(frameOf(t))! }));
 }
 
 export async function extractFrame(src: string, time: number, dst: string, maxSide = 1280) {
@@ -144,7 +165,6 @@ export async function frameGrid(src: string, start: number, end: number, dst: st
   return times;
 }
 
-/** Puts frames side by side at one height: a shot's start, middle and end in a single image. */
 export async function frameStrip(files: string[], dst: string, height = 560) {
   const inputs = files.flatMap((f) => ["-i", f]);
   const scaled = files.map((_, i) => `[${i}:v]scale=-2:${height}[f${i}]`).join(";");

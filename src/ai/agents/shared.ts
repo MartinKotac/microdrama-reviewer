@@ -9,16 +9,19 @@ export const STRATEGIST_GUIDE = `You review microdramas before release: serializ
 
 Write each note the way a strategist would: one plain sentence a production team can act on, naming who or what and what is wrong, and when it helps, what the shot fails to communicate (e.g. "The wide shot from behind shows only their backs, so we never see who is entering the room."). Never put a time or timecode in the sentence: the note already carries its time.
 
-Severity:
-- critical: it breaks the viewer's understanding, immersion or the story (a face swap, a mangled hand in a close-up, a scene nobody can follow, missing dialogue audio, a key emotional beat that doesn't land);
-- minor: noticed on a second look, or a polish note (a slightly long shot, a small prop shift, a background artifact).
+Severity says what the editor does with the note:
+- critical: it absolutely needs an edit before release. It breaks the viewer's understanding, immersion or the story, or it is a defect any viewer notices on the first watch (a face swap, a mangled hand in a close-up, a scene nobody can follow, dialogue you can't hear, a robotic voice, a key emotional beat that doesn't land). Use it only when you are sure.
+- needs_human: a person should decide. A matter of taste or direction (how a line should be played, whether a scene wants a reaction shot or a closer angle, a pacing call), or something you can't settle from what you see and hear.
+- skippable: it is real but barely affects quality: polish an editor can skip (a slightly long shot, a frame that adds little, a small prop shift, a background artifact, framing that could be tidier).
 
 Do not report intentional style (stylised grading, deliberate camera moves, a scene change to a new place or time, a costume change the story explains), compression noise, or the vertical framing itself. When unsure, lower the confidence rather than inventing detail.`;
+
+export const SEVERITY_HINT = "critical: absolutely needs an edit; needs_human: a person should decide (taste, direction, or unsure); skippable: real but barely affects quality";
 
 export const CandidateSchema = z.object({
   time: z.number().describe("Seconds from the start of the episode where the problem is most visible"),
   category: Category,
-  severity: Severity,
+  severity: Severity.describe(SEVERITY_HINT),
   description: z.string().describe("One sentence, strategist style"),
   confidence: z.number().describe("0 to 1: how sure you are this is a real problem worth fixing"),
   box: z

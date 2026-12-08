@@ -24,8 +24,26 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   other: "Other",
 };
 
-export const Severity = z.enum(["critical", "minor"]);
+export const SEVERITIES = ["critical", "needs_human", "skippable"] as const;
+export const Severity = z.enum(SEVERITIES);
 export type Severity = z.infer<typeof Severity>;
+
+export const SEVERITY_LABEL: Record<Severity, string> = {
+  critical: "Critical",
+  needs_human: "Needs human",
+  skippable: "Skippable",
+};
+
+export const SEVERITY_RANK: Record<Severity, number> = { critical: 2, needs_human: 1, skippable: 0 };
+
+/** Reviews made before the three levels existed say "minor"; they are shown as they were. */
+export type ShownSeverity = Severity | "minor";
+
+export const SHOWN_SEVERITY_LABEL: Record<ShownSeverity, string> = { ...SEVERITY_LABEL, minor: "Minor" };
+
+export function severityLevels(severities: string[]): ShownSeverity[] {
+  return severities.includes("minor") ? ["critical", "minor"] : [...SEVERITIES];
+}
 
 export interface Issue {
   id: string;

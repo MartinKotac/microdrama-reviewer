@@ -93,6 +93,7 @@ export async function callStructured<T extends z.ZodType>(call: StructuredCall<T
 async function post(body: Record<string, unknown>, call: StructuredCall<z.ZodType>): Promise<string> {
   const key = apiKey();
   let response: Response;
+  const started = performance.now();
   try {
     response = await fetch(`${API}/chat/completions`, {
       method: "POST",
@@ -123,7 +124,7 @@ async function post(body: Record<string, unknown>, call: StructuredCall<z.ZodTyp
     throw new ProviderError(`${call.model} error: ${JSON.stringify(data.error).slice(0, 300)}`, code !== 400);
   }
 
-  call.usage.add(call.stage, call.model, data.usage);
+  call.usage.add(call.stage, call.model, data.usage, (performance.now() - started) / 1000);
   const content: string = data.choices?.[0]?.message?.content ?? "";
   if (!content.trim()) {
     throw new ProviderError(`${call.model} returned an empty reply (${data.choices?.[0]?.finish_reason})`, true);

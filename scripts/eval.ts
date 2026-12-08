@@ -5,7 +5,7 @@ import { judgeReview, type Judgement, type Note } from "@/ai/agents/judge-agent"
 import { MODELS } from "@/ai/models";
 import { remainingCredit } from "@/ai/openrouter";
 import { Usage } from "@/ai/usage";
-import { formatTime, type Shot } from "@/domain/review";
+import { SEVERITIES, STAGES, formatTime, type Severity, type Shot } from "@/domain/review";
 import { runReview, type RunOutput } from "@/service/pipeline/run-review";
 
 const args = process.argv.slice(2);
@@ -33,6 +33,8 @@ interface EvalEntry {
   version: number;
   split: "tune" | "holdout";
   tags: string[];
+  /** Our hand label per note: c critical, h needs a human, s skippable. */
+  severity?: string[];
 }
 
 interface StrategistFile {
@@ -49,6 +51,8 @@ const TAGS: Record<string, string> = {
   au: "audio",
   x: "creative",
 };
+
+const SEVERITY_TAGS: Record<string, Severity> = { c: "critical", h: "needs_human", s: "skippable" };
 
 const split = flag("--split") ?? "tune";
 
@@ -70,6 +74,11 @@ interface Score {
   missed: Note[];
   falsePositives: { note: Note; reasoning: string }[];
   extras: { note: Note; reasoning: string }[];
+  severityPairs: { ours: Severity; theirs: Severity }[];
+  /** Our notes by severity: how many, how many matched a strategist note, how many the judge called false positives. */
+  bySeverity: Record<Severity, { notes: number; matched: number; falsePositive: number }>;
+  timings: RunOutput["timings"];
+  modelSeconds: Record<string, { calls: number; seconds: number }>;
 }
 
 async function loadEpisodes() {
@@ -82,18 +91,20 @@ async function loadEpisodes() {
     const version = file.versions.find((v) => v.version === entry.version);
     if (!version) throw new Error(`${entry.name}: no version ${entry.version} in notes.json`);
     if (version.notes.length !== entry.tags.length) throw new Error(`${entry.name}: ${version.notes.length} notes but ${entry.tags.length} tags`);
+    if (entry.severity && entry.severity.length !== entry.tags.length) throw new Error(`${entry.name}: ${entry.severity.length} severity labels but ${entry.tags.length} notes`);
     const notes: Note[] = version.notes.map((n, i) => ({
       id: `s${i + 1}`,
       time: n.time,
       category: TAGS[entry.tags[i]] ?? "unknown",
       description: n.text.replace(/\s+/g, " ").trim(),
     }));
-    episodes.push({ name: entry.name, video: path.join(dir, version.video), notes });
+    const severity = new Map(notes.flatMap((n, i) => (entry.severity?.[i] && SEVERITY_TAGS[entry.severity[i]] ? [[n.id, SEVERITY_TAGS[entry.severity[i]]] as const] : [])));
+    episodes.push({ name: entry.name, video: path.join(dir, version.video), notes, severity });
   }
   return episodes;
 }
 
-function score(episode: string, mode: string, strategist: Note[], output: RunOutput, judgement: Judgement, seconds: number): Score {
+function score(episode: string, mode: string, strategist: Note[], labels: Map<string, Severity>, output: RunOutput, judgement: Judgement, seconds: number): Score {
   const review: Note[] = output.issues.map((i) => ({ id: i.id, time: i.time, category: i.category, description: i.description }));
   const strategistById = new Map(strategist.map((n) => [n.id, n]));
   const reviewById = new Map(review.map((n) => [n.id, n]));
@@ -101,6 +112,8 @@ function score(episode: string, mode: string, strategist: Note[], output: RunOut
 
   const matchedStrategist = new Set<string>();
   const matchedReview = new Set<string>();
+  const severityPairs: Score["severityPairs"] = [];
+  const severityOf = new Map(output.issues.map((i) => [i.id, i.severity]));
   let timed = 0;
   let timecodeOk = 0;
   for (const m of judgement.matches) {
@@ -109,21 +122,33 @@ function score(episode: string, mode: string, strategist: Note[], output: RunOut
     if (!s || !r || matchedStrategist.has(s.id)) continue;
     matchedStrategist.add(s.id);
     matchedReview.add(r.id);
+    const theirs = labels.get(s.id);
+    const ours = severityOf.get(r.id);
+    if (theirs && ours) severityPairs.push({ ours, theirs });
     if (s.time == null || r.time == null) continue;
     timed++;
     const sameShot = shotOf(s.time) >= 0 && shotOf(s.time) === shotOf(r.time);
     if (Math.abs(s.time - r.time) <= 2 || sameShot) timecodeOk++;
   }
 
-  const labels = new Map(judgement.unmatchedReview.map((u) => [u.reviewId, u]));
+  const verdicts = new Map(judgement.unmatchedReview.map((u) => [u.reviewId, u]));
   const falsePositives: Score["falsePositives"] = [];
   const extras: Score["extras"] = [];
+  const bySeverity = Object.fromEntries(SEVERITIES.map((sv) => [sv, { notes: 0, matched: 0, falsePositive: 0 }])) as Score["bySeverity"];
   for (const note of review) {
-    if (matchedReview.has(note.id)) continue;
-    const label = labels.get(note.id);
+    const tier = bySeverity[severityOf.get(note.id)!];
+    tier.notes++;
+    if (matchedReview.has(note.id)) {
+      tier.matched++;
+      continue;
+    }
+    const label = verdicts.get(note.id);
     // A note the judge forgot to label counts against us.
     if (label?.label === "valid_extra") extras.push({ note, reasoning: label.reasoning });
-    else falsePositives.push({ note, reasoning: label?.reasoning ?? "not labelled by the judge" });
+    else {
+      falsePositives.push({ note, reasoning: label?.reasoning ?? "not labelled by the judge" });
+      tier.falsePositive++;
+    }
   }
 
   const byCategory: Score["byCategory"] = {};
@@ -152,6 +177,10 @@ function score(episode: string, mode: string, strategist: Note[], output: RunOut
     missed: strategist.filter((n) => !matchedStrategist.has(n.id)),
     falsePositives,
     extras,
+    severityPairs,
+    bySeverity,
+    timings: output.timings,
+    modelSeconds: Object.fromEntries([...output.usage.stages].map(([k, v]) => [k, { calls: v.calls, seconds: v.seconds }])),
   };
 }
 
@@ -174,6 +203,9 @@ function report(scores: Score[], judgeCost: number): string {
   }
   lines.push("", `Judge cost: $${judgeCost.toFixed(3)}`, "");
 
+  const piped = scores.filter((s) => s.mode === "pipeline");
+  if (piped.length) lines.push(...severityReport(piped), ...timingReport(piped));
+
   for (const s of scores) {
     lines.push(`## ${s.episode} — ${s.mode}`, "");
     lines.push("Recall by category: " + Object.entries(s.byCategory).map(([c, v]) => `${c} ${v.found}/${v.total}`).join(", "), "");
@@ -182,6 +214,43 @@ function report(scores: Score[], judgeCost: number): string {
     lines.push("**Valid extras (check by hand)**", ...s.extras.map((f) => `- ${when(f.note.time)} [${f.note.category}] ${f.note.description} — _${f.reasoning}_`), "");
   }
   return lines.join("\n");
+}
+
+const SHORT: Record<Severity, string> = { critical: "C", needs_human: "H", skippable: "S" };
+
+function severityReport(scores: Score[]): string[] {
+  const pairs = scores.flatMap((s) => s.severityPairs);
+  const agree = pairs.filter((p) => p.ours === p.theirs).length;
+  const lines = ["## Severity", ""];
+  lines.push("Our notes by severity: how many matched a strategist note, and how many the judge called false positives.", "");
+  lines.push("| Severity | Notes | Matched | False positives |", "|---|---|---|---|");
+  for (const sv of SEVERITIES) {
+    const sum = (k: "notes" | "matched" | "falsePositive") => scores.reduce((t, s) => t + s.bySeverity[sv][k], 0);
+    lines.push(`| ${sv} | ${sum("notes")} | ${sum("matched")} | ${sum("falsePositive")} (${pct(sum("falsePositive"), sum("notes"))}) |`);
+  }
+  lines.push("", `Matched notes with a hand label: ${pairs.length}. Our severity equals the label on ${agree} (${pct(agree, pairs.length)}). Rows are ours, columns the label:`, "");
+  lines.push("| ours | C | H | S |", "|---|---|---|---|");
+  for (const ours of SEVERITIES) {
+    lines.push(`| ${SHORT[ours]} | ${SEVERITIES.map((theirs) => pairs.filter((p) => p.ours === ours && p.theirs === theirs).length).join(" | ")} |`);
+  }
+  const ourCritical = pairs.filter((p) => p.ours === "critical");
+  const theirCritical = pairs.filter((p) => p.theirs === "critical");
+  const hit = (list: typeof pairs) => list.filter((p) => p.ours === "critical" && p.theirs === "critical").length;
+  lines.push("", `Critical precision (our critical notes labelled critical): ${hit(ourCritical)}/${ourCritical.length} (${pct(hit(ourCritical), ourCritical.length)}). Critical recall (labelled-critical notes we called critical): ${hit(theirCritical)}/${theirCritical.length} (${pct(hit(theirCritical), theirCritical.length)}).`, "");
+  return lines;
+}
+
+function timingReport(scores: Score[]): string[] {
+  const keys = STAGES.map((s) => s.key).filter((k) => scores.some((s) => s.timings[k]));
+  const lines = ["## Time", "", "When each stage finished, in seconds from the start of the review (stages overlap).", ""];
+  lines.push(`| Episode | ${keys.join(" | ")} |`, `|---|${keys.map(() => "---").join("|")}|`);
+  for (const s of scores) lines.push(`| ${s.episode} | ${keys.map((k) => s.timings[k]?.end.toFixed(0) ?? "–").join(" | ")} |`);
+  const stages = [...new Set(scores.flatMap((s) => Object.keys(s.modelSeconds)))];
+  lines.push("", "Waiting on models per stage: calls / seconds summed over calls (parallel calls overlap, so the sum is more than the wall time).", "");
+  lines.push(`| Episode | ${stages.join(" | ")} |`, `|---|${stages.map(() => "---").join("|")}|`);
+  for (const s of scores) lines.push(`| ${s.episode} | ${stages.map((k) => (s.modelSeconds[k] ? `${s.modelSeconds[k].calls} / ${s.modelSeconds[k].seconds.toFixed(0)} s` : "–")).join(" | ")} |`);
+  lines.push("");
+  return lines;
 }
 
 const episodes = existsSync(EXAMPLES) ? await loadEpisodes() : [];
@@ -203,9 +272,9 @@ for (const episode of episodes) {
     const seconds = (Date.now() - started) / 1000;
     const review = output.issues.map((i) => ({ id: i.id, time: i.time, category: i.category, description: i.description }));
     const judgement = await judgeReview(episode.notes, review, output.shots, judgeUsage);
-    const s = score(episode.name, mode, episode.notes, output, judgement, seconds);
+    const s = score(episode.name, mode, episode.notes, episode.severity, output, judgement, seconds);
     scores.push(s);
-    await writeFile(path.join(workDir, "last-run.json"), JSON.stringify({ issues: output.issues, trace: output.trace, cast: output.cast, judgement, usage: output.usage.toJSON(), incomplete: output.incomplete }, null, 2));
+    await writeFile(path.join(workDir, "last-run.json"), JSON.stringify({ issues: output.issues, trace: output.trace, cast: output.cast, judgement, usage: output.usage.toJSON(), timings: output.timings, incomplete: output.incomplete }, null, 2));
     console.log(`found ${s.detectableFound}/${s.detectable} detectable (${s.matched}/${s.strategist} all), false positives ${s.falsePositive}/${s.review}, $${s.costUsd.toFixed(3)}${output.incomplete.length ? `, incomplete: ${output.incomplete.join("; ")}` : ""}`);
   }
 }

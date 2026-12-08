@@ -7,7 +7,7 @@ import { Usage, type StageUsage } from "@/ai/usage";
  * Bump when a prompt or a stage's logic changes, so cached results from the old version are not
  * reused. Each stage also mixes its model and inputs into the key.
  */
-export const PIPELINE_VERSION = "4";
+export const PIPELINE_VERSION = "5";
 
 /** Per-stage versions: bump one when only that stage's prompt or logic changes, so the others stay cached. */
 export const STAGE_VERSIONS: Record<string, number> = {

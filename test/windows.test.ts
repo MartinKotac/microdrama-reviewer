@@ -29,7 +29,6 @@ test("a box on the strip moves onto the frame it covers", () => {
     shot: { index: 0, start: 0, end: 3 },
     keyframes: [{ time: 0.1, file: "" }, { time: 1.5, file: "" }, { time: 2.9, file: "" }],
     strip: "",
-    grids: [],
   } satisfies ShotEvidence;
   // Right third of the strip: the end frame.
   const end = stripBoxToFrame([100, 700, 300, 900], ev)!;
@@ -42,7 +41,7 @@ test("a box on the strip moves onto the frame it covers", () => {
 
 test("merging joins notes at the same moment, never repeats later on", async () => {
   const { applyGroups } = await import("@/service/pipeline/run-review");
-  const note = (id: string, time: number) => ({ id, time, category: "visual_storytelling" as const, severity: "minor" as const, description: id, confidence: 0.7, source: "windows" });
+  const note = (id: string, time: number) => ({ id, time, category: "visual_storytelling" as const, severity: "skippable" as const, description: id, confidence: 0.7, source: "windows" });
   const merged = applyGroups([note("a", 10), note("b", 11.5), note("c", 40)], [{ ids: ["a", "b", "c"], description: "wide shots" }]);
   assert.deepEqual(merged.map((m) => [m.time, m.description]).sort(), [[10, "wide shots"], [40, "c"]]);
 });

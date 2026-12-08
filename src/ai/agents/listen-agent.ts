@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MODELS } from "@/ai/models";
 import { callStructured, mp4, text } from "@/ai/openrouter";
 import type { Usage } from "@/ai/usage";
-import { STRATEGIST_GUIDE, fmt } from "@/ai/agents/shared";
+import { SEVERITY_HINT, STRATEGIST_GUIDE, fmt } from "@/ai/agents/shared";
 import { Severity } from "@/domain/review";
 
 export interface SpokenLine {
@@ -32,7 +32,7 @@ const Listening = z.object({
     z.object({
       line: z.number().describe("The line the note is about"),
       category: z.enum(["performance", "audio"]).describe("audio for audibility and accent, performance for the rest"),
-      severity: Severity,
+      severity: Severity.describe(SEVERITY_HINT),
       description: z.string().describe("One sentence: who, the line (quoted briefly), what is wrong and what the moment needs"),
       confidence: z.number().describe("0 to 1: how sure you are a strategist would ask for this change"),
     }),
@@ -64,7 +64,6 @@ ${list}`),
   });
 }
 
-/** Groups consecutive lines into clips of about `target` seconds, never splitting a line. */
 export function dialogueChunks<T extends { start: number; end: number }>(lines: T[], target = 20): T[][] {
   const sorted = [...lines].filter((l) => Number.isFinite(l.start) && Number.isFinite(l.end) && l.end > l.start).sort((a, b) => a.start - b.start);
   const chunks: T[][] = [];

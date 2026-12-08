@@ -3,12 +3,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { makeProxy, probe, run, sceneScores } from "@/media/ffmpeg";
+import { extractFrames, parseSceneScores, prepareCopies, probe, run } from "@/media/ffmpeg";
 import { measureAudio } from "@/service/pipeline/audio";
 import { detectShots } from "@/service/pipeline/shots";
 
 let dir: string;
 let proxy: string;
+let scores: { time: number; score: number }[];
 
 // Three 2-second shots of different test patterns; the middle one is much louder.
 before(async () => {
@@ -27,7 +28,7 @@ before(async () => {
     original,
   ]);
   proxy = path.join(dir, "proxy.mp4");
-  await makeProxy(original, proxy, true);
+  scores = parseSceneScores(await prepareCopies(original, { proxy, watch: path.join(dir, "watch.mp4") }, true));
 });
 
 after(async () => {
@@ -43,17 +44,41 @@ test("probe reads duration, size and audio", async () => {
 });
 
 test("finds the two cuts", async () => {
-  const shots = detectShots(await sceneScores(proxy), 6);
+  const shots = detectShots(scores, 6);
   assert.equal(shots.length, 3);
   assert.ok(Math.abs(shots[1].start - 2) < 0.05);
   assert.ok(Math.abs(shots[2].start - 4) < 0.05);
 });
 
 test("measures the volume jumps at both cuts", async () => {
-  const shots = detectShots(await sceneScores(proxy), 6);
+  const shots = detectShots(scores, 6);
   const findings = await measureAudio(proxy, shots, 6);
   const jumps = findings.filter((f) => f.kind === "volume_jump");
   assert.equal(jumps.length, 2);
   assert.ok(jumps.some((j) => Math.abs(j.time - 2) < 0.05));
   assert.ok(jumps.some((j) => Math.abs(j.time - 4) < 0.05));
+});
+
+test("the watch copy is small and keeps the sound", async () => {
+  const info = await probe(path.join(dir, "watch.mp4"));
+  assert.ok(Math.abs(info.duration - 6) < 0.15);
+  assert.equal(info.fps, 10);
+  assert.equal(info.hasAudio, true);
+});
+
+test("frames come out in one pass, one per requested time, at the nearest proxy frame", async () => {
+  const frames = await extractFrames(proxy, [0.5, 2.51, 0.5, 5.99], 6, dir, "f");
+  assert.deepEqual(frames.map((f) => f.time), [0.52, 2.52, 0.52, 5.96]);
+  assert.equal(frames[0].file, frames[2].file);
+  const [first, second] = await Promise.all([frames[0], frames[1]].map((f) => run("ffprobe", ["-v", "error", "-show_entries", "stream=width", "-of", "csv=p=0", f.file])));
+  assert.equal(first.stdout.trim(), "360");
+  assert.equal(second.stdout.trim(), "360");
+});
+
+test("frames left from an earlier run in the same folder are not reused", async () => {
+  const { writeFile, readdir } = await import("node:fs/promises");
+  await writeFile(path.join(dir, "g-0002.jpg"), "stale");
+  const frames = await extractFrames(proxy, [1], 6, dir, "g");
+  assert.equal(frames.length, 1);
+  assert.deepEqual((await readdir(dir)).filter((f) => f.startsWith("g-")), ["g-0001.jpg"]);
 });

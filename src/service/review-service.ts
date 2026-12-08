@@ -146,7 +146,8 @@ async function process_(id: string) {
     };
     await saveResult(result);
     status.state = "done";
-    console.info(`review ${id}: ${result.issues.length} notes, $${result.costUsd.toFixed(3)}, ${(result.durationMs / 1000).toFixed(0)} s`);
+    const finished = Object.entries(output.timings).map(([stage, t]) => `${stage} ${t.end.toFixed(0)}`).join(", ");
+    console.info(`review ${id}: ${result.issues.length} notes, $${result.costUsd.toFixed(3)}, ${(result.durationMs / 1000).toFixed(0)} s (stages done at s: ${finished})`);
   } catch (error) {
     status.state = "failed";
     if (error instanceof OutOfCreditError) {

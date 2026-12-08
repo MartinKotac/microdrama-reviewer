@@ -27,7 +27,7 @@ const output = await runReview({
 
 console.log(`\n${output.shots.length} shots, ${output.issues.length} notes, $${output.usage.totalUsd.toFixed(3)}, ${((Date.now() - started) / 1000).toFixed(0)} s\n`);
 for (const issue of output.issues) {
-  console.log(`${formatTime(issue.time).padStart(6)}  ${issue.severity.padEnd(8)} ${issue.category.padEnd(22)} ${issue.description}  (${issue.confidence.toFixed(2)}, ${issue.source})`);
+  console.log(`${formatTime(issue.time).padStart(6)}  ${issue.severity.padEnd(11)} ${issue.category.padEnd(22)} ${issue.description}  (${issue.confidence.toFixed(2)}, ${issue.source})`);
 }
 if (output.cast.length) console.log(`\nCast:\n${output.cast.map((line) => `  ${line}`).join("\n")}`);
 console.log("\nCandidates:");
