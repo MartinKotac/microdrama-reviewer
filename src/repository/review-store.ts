@@ -4,7 +4,7 @@ import path from "node:path";
 import { STAGES, type ReviewResult, type ReviewStatus } from "@/domain/review";
 
 const ROOT = path.resolve(process.env.DATA_DIR || "./data", "reviews");
-const RETENTION_DAYS = Number(process.env.RETENTION_DAYS) || 3;
+const RETENTION_DAYS = Number(process.env.RETENTION_DAYS) || 10;
 const ID = /^[A-Za-z0-9_-]{12}$/;
 
 export const reviewDir = (id: string) => {

@@ -181,7 +181,7 @@ Everything is an environment variable (see [.env.example](.env.example)). Only t
 | `MAX_UPLOAD_MB`, `MAX_DURATION_S` | 500, 240 | upload limits |
 | `REVIEWS_PER_IP_PER_DAY`, `CONCURRENT_REVIEWS` | 10, 2 | load limits |
 | `MIN_CREDIT_USD` | 1 | uploads pause below this balance |
-| `DATA_DIR`, `RETENTION_DAYS` | `./data`, 3 | where reviews are stored, and for how long |
+| `DATA_DIR`, `RETENTION_DAYS` | `./data`, 10 | where reviews are stored, and for how long |
 
 ## Project layout
 
