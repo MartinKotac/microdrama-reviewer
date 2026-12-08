@@ -116,13 +116,13 @@ export async function extractFrames(proxy: string, times: number[], duration: nu
   const fileOf = (i: number) => path.join(dir, `${prefix}-${String(i + 1).padStart(4, "0")}.jpg`);
   // Files left from an earlier run in the same folder would pass the check below as frames of this one.
   await Promise.all((await readdir(dir)).filter((f) => f.startsWith(`${prefix}-`)).map((f) => rm(path.join(dir, f), { force: true })));
-  await run("ffmpeg", [
+  const onePass = await run("ffmpeg", [
     "-i", proxy, "-an",
-    "-vf", `select='${numbers.map((n) => `eq(n\\,${n})`).join("+")}'`,
+    "-vf", `select='${anyFrame(numbers)}'`,
     "-fps_mode", "passthrough", "-q:v", "3",
     path.join(dir, `${prefix}-%04d.jpg`),
-  ], 600_000);
-  const written = await Promise.all(numbers.map((_, i) => access(fileOf(i)).then(() => true, () => false)));
+  ], 600_000).then(() => true, () => false);
+  const written = onePass ? await Promise.all(numbers.map((_, i) => access(fileOf(i)).then(() => true, () => false))) : [false];
   if (written.some((ok) => !ok)) {
     // The frames come out numbered in order, so a missing one would shift every later frame: fall back to one seek per frame.
     for (const [i, n] of numbers.entries()) await extractFrame(proxy, n / PROXY_FPS, fileOf(i));
@@ -131,21 +131,26 @@ export async function extractFrames(proxy: string, times: number[], duration: nu
   return times.map((t) => ({ time: frameOf(t) / PROXY_FPS, file: byNumber.get(frameOf(t))! }));
 }
 
+/** ffmpeg 8 rejects deeply nested expressions, and a flat sum nests one level per term, so the sum is built as a balanced tree. */
+export function anyFrame(numbers: number[]): string {
+  if (numbers.length <= 8) return numbers.map((n) => `eq(n\\,${n})`).join("+");
+  const middle = Math.floor(numbers.length / 2);
+  return `(${anyFrame(numbers.slice(0, middle))})+(${anyFrame(numbers.slice(middle))})`;
+}
+
 export async function extractFrame(src: string, time: number, dst: string, maxSide = 1280) {
+  const scale = `scale='if(gt(iw,ih),min(${maxSide},iw),-2)':'if(gt(iw,ih),-2,min(${maxSide},ih))'`;
+  const written = () => access(dst).then(() => true, () => false);
   await rm(dst, { force: true });
-  await run("ffmpeg", [
-    "-ss", time.toFixed(3), "-i", src,
-    "-frames:v", "1",
-    "-vf", `scale='if(gt(iw,ih),min(${maxSide},iw),-2)':'if(gt(iw,ih),-2,min(${maxSide},ih))'`,
-    "-q:v", "3",
-    dst,
-  ]);
-  // Past the last frame ffmpeg exits 0 and writes nothing.
-  try {
-    await access(dst);
-  } catch {
-    throw new Error(`No frame at ${time.toFixed(2)} s`);
+  // Past the last frame ffmpeg 8 exits 0 and writes nothing; ffmpeg 9 fails.
+  const failure = await run("ffmpeg", ["-ss", time.toFixed(3), "-i", src, "-frames:v", "1", "-vf", scale, "-q:v", "3", dst]).then(() => null, (error: Error) => error);
+  if (await written()) return;
+  // A copy can end a few frames before the length the original declares: a time in that gap means its last frame.
+  if (time <= (await probe(src)).duration + 1) {
+    await run("ffmpeg", ["-sseof", "-1", "-i", src, "-vf", scale, "-update", "1", "-q:v", "3", dst]);
+    if (await written()) return;
   }
+  throw failure ?? new Error(`No frame at ${time.toFixed(2)} s`);
 }
 
 export async function frameGrid(src: string, start: number, end: number, dst: string): Promise<number[]> {

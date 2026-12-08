@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { extractFrames, parseSceneScores, prepareCopies, probe, run } from "@/media/ffmpeg";
+import { anyFrame, extractFrame, extractFrames, parseSceneScores, prepareCopies, probe, run } from "@/media/ffmpeg";
 import { measureAudio } from "@/service/pipeline/audio";
 import { detectShots } from "@/service/pipeline/shots";
 
@@ -81,4 +81,24 @@ test("frames left from an earlier run in the same folder are not reused", async 
   const frames = await extractFrames(proxy, [1], 6, dir, "g");
   assert.equal(frames.length, 1);
   assert.deepEqual((await readdir(dir)).filter((f) => f.startsWith("g-")), ["g-0001.jpg"]);
+});
+
+test("the frame expression stays shallow however many frames are asked for", () => {
+  const numbers = Array.from({ length: 900 }, (_, i) => i * 7);
+  const expression = anyFrame(numbers);
+  let depth = 0;
+  let deepest = 0;
+  for (const c of expression) {
+    if (c === "(") deepest = Math.max(deepest, ++depth);
+    if (c === ")") depth--;
+  }
+  assert.ok(deepest <= 12);
+  assert.equal(expression.match(/eq\(n/g)?.length, numbers.length);
+});
+
+test("a frame asked for just past the end of the copy is its last frame; far past it is an error", async () => {
+  const last = path.join(dir, "last.jpg");
+  await extractFrame(proxy, 6.2, last);
+  assert.ok((await probe(last)).width > 0);
+  await assert.rejects(extractFrame(proxy, 30, path.join(dir, "none.jpg")));
 });
